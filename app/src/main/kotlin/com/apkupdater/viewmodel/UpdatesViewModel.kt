@@ -1,5 +1,7 @@
 package com.apkupdater.viewmodel
 
+import com.apkupdater.tracked.Policies
+
 import android.content.Context
 import android.util.Log
 import androidx.lifecycle.viewModelScope
@@ -532,6 +534,7 @@ class UpdatesViewModel(
 					// Returns the reason now instead of a bare Boolean, so a root failure finally
 					// says what pm said — and a root SUCCESS finally says anything at all, which
 					// it never did on this path.
+					Policies.gate(update)
 					val error = installer.rootInstall(file, fake)
 					if (error == null) {
 						// Only when the user is looking. notifyInstalledIfBackground posts a
@@ -631,6 +634,7 @@ class UpdatesViewModel(
 				// Shizuku can go away while a download runs; the files then go to the standard
 				// installer rather than into the bin (build 183).
 				if (shizukuGoneAfterDownload(update.id, update.name, update.packageName, link, files)) return@runCatching
+				Policies.gate(update)
 				val error = when (link) {
 					is com.apkupdater.data.ui.Link.Xapk -> installer.shizukuInstallXapk(files.first(), fake)
 					is com.apkupdater.data.ui.Link.Play, is com.apkupdater.data.ui.Link.Splits -> installer.shizukuInstallSplit(files, fake)
@@ -695,11 +699,11 @@ class UpdatesViewModel(
 			.filterNot { (it.link as? Link.Url)?.link?.isBlank() == true }
 			// One install per app. The list shows every source's offer on purpose, so a single
 			// tap can choose; "all" used to install each of them in turn, and the second download
-			// of the same app either reinstalled it or failed on a signature mismatch. Prefer the
+			// of the same app either reinstalled it or failed on a signature mismatch. Honor explicit policy priority first, then the
 			// source it was last installed from — it already carries that source's signature —
 			// and otherwise the first card.
 			.groupBy { it.packageName }
-			.map { (_, cards) -> cards.firstOrNull { it.installedFrom == it.source.name } ?: cards.first() }
+			.mapNotNull { (_, cards) -> Policies.batchChoice(cards) }
 		// Only the first carries the launcher: Android allows one permission request at a
 		// time and answers the rest with an immediate cancel, filling the log with warnings.
 		updates.forEachIndexed { index, update ->
@@ -709,7 +713,7 @@ class UpdatesViewModel(
 
 	/** Shared with the screen, which shows "Update all" only when there is something for it. */
 	fun isBatchInstallable(update: AppUpdate) =
-        update.packageName !in com.apkupdater.tracked.Tracked(context).protectedPackages() && (
+        Policies.permits(update) && (
 		update.source != com.apkupdater.data.ui.ApkMirrorSource ||
 			// Not an app APKMirror just refused: Update on it opens the browser, and "Update all"
 			// opening a browser tab in the middle of a batch is what this filter exists to prevent.
@@ -734,7 +738,7 @@ class UpdatesViewModel(
 	)
 
 	/** The badge counts what still needs doing: a card already installed is done. */
-	private fun List<AppUpdate>.badgeCount() = count { !it.isInstalled && !it.watched }.toString()
+	private fun List<AppUpdate>.badgeCount() = count { Policies.permits(it) && !it.isInstalled && !it.watched }.toString()
 
 	/**
 	 * Publishes the result of a check.

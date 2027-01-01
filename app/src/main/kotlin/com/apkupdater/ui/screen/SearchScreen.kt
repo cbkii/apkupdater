@@ -68,6 +68,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.apkupdater.tracked.Policies
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.apkupdater.R
 import com.apkupdater.data.ui.ApkMirrorSource
@@ -157,9 +158,8 @@ fun SearchScreenSuccess(
 	) {}
 
 	// Nothing selected means no filter at all — see SearchViewModel.sourceFilter.
-	val shown = remember(state.updates, selectedSources) {
-		if (selectedSources.isEmpty()) state.updates
-		else state.updates.filter { selectedSources.contains(it.source.name) }
+	val shown = remember(state.updates, selectedSources, Policies.epoch.collectAsStateWithLifecycle().value) {
+		state.updates.filter { Policies.permits(it) && (selectedSources.isEmpty() || selectedSources.contains(it.source.name)) }
 	}
 
 	if (state.updates.isEmpty()) {

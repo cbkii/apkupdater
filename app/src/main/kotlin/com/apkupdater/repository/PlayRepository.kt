@@ -1,5 +1,7 @@
 package com.apkupdater.repository
 
+import com.apkupdater.tracked.Policies
+
 import android.net.Uri
 import android.util.Log
 import com.apkupdater.data.ui.AppInstalled
@@ -75,6 +77,7 @@ class PlayRepository(
             Log.i(TAG, "Resetting direct Google Play session at user's request.")
             return try {
                 clientProvider.resetSession()
+                check(Policies.allows("com.google.android.gm","Play"))
                 clientProvider.playClient.apps.details("com.google.android.gm", fields = PLAY_PROBE_FIELDS)
                 AppJournal.add(TAG, "Play (${PlaySessionMode.DIRECT.label}): new session ready.")
                 PlayAccountSwitch.Done
@@ -102,7 +105,8 @@ class PlayRepository(
         val dispenserFailure = dispenserResult.exceptionOrNull()
 
         return try {
-            clientProvider.playClient.apps.details("com.google.android.gm", fields = PLAY_PROBE_FIELDS)
+            check(Policies.allows("com.google.android.gm","Play"))
+                clientProvider.playClient.apps.details("com.google.android.gm", fields = PLAY_PROBE_FIELDS)
             if (dispenserFailure == null) {
                 AppJournal.add(TAG, "Play (${PlaySessionMode.DISPENSER.label}): switched to a fresh account.")
                 PlayAccountSwitch.Done
@@ -137,7 +141,7 @@ class PlayRepository(
 
     suspend fun search(text: String) = flow {
         val query = text.trim()
-        if (query.isEmpty()) {
+        if (query.isEmpty() || !Policies.allowQuery(query,"Play")) {
             emit(Result.success(emptyList()))
             return@flow
         }
@@ -145,6 +149,7 @@ class PlayRepository(
         if (!query.contains(" ") && query.contains(".")) {
             val app = try {
                 withSessionRecovery {
+                    Policies.requirePlay(listOf(query))
                     clientProvider.playClient.apps.details(query, fields = PLAY_APP_FIELDS)
                 }
             } catch (_: PlayException.NotFound) {
@@ -161,7 +166,7 @@ class PlayRepository(
                 .asSequence()
                 .flatMap { it.apps.asSequence() }
                 .map { it.packageName }
-                .filter { it.isNotBlank() }
+                .filter { it.isNotBlank() && Policies.allows(it,"Play") }
                 .distinct()
                 .take(MAX_SEARCH_RESULTS)
                 .toList()
@@ -172,7 +177,8 @@ class PlayRepository(
             }
 
             val hydratedByPkg = withSessionRecovery {
-                clientProvider.playClient.apps.details(candidatePackages, fields = PLAY_APP_FIELDS)
+                Policies.requirePlay(candidatePackages)
+                    clientProvider.playClient.apps.details(candidatePackages, fields = PLAY_APP_FIELDS)
             }.associateBy { it.packageName }
 
             val updates = candidatePackages
@@ -190,7 +196,7 @@ class PlayRepository(
     }
 
     suspend fun updates(apps: List<AppInstalled>) = flow {
-        val (valid, invalid) = apps.filter { !it.ignored }.partition { isPackageName(it.packageName) }
+        val (valid, invalid) = apps.filter { !it.ignored && Policies.allows(it.packageName,"Play") }.partition { isPackageName(it.packageName) }
         if (invalid.isNotEmpty()) {
             AppJournal.add(
                 TAG,
@@ -211,6 +217,7 @@ class PlayRepository(
             },
             fetch = {
                 withSessionRecovery {
+                    Policies.requirePlay(packageNames)
                     clientProvider.playClient.apps.details(packageNames, fields = PLAY_APP_FIELDS)
                 }
             }
@@ -218,7 +225,7 @@ class PlayRepository(
         val (unavailable, offered) = details.partition {
             it.versionCode <= 0L || it.restriction != Restriction.AVAILABLE
         }
-        val named = unavailable.map { it.packageName }.filter { it.isNotBlank() }
+        val named = unavailable.map { it.packageName }.filter { it.isNotBlank() && Policies.allows(it,"Play") }
         if (named.isNotEmpty()) {
             Log.w(TAG, "No version offered for: ${named.joinToString()}")
         }
@@ -261,6 +268,7 @@ class PlayRepository(
                 Log.w(TAG, "Play delivery for ${app.packageName} (${app.versionCode}) attempt $attempt failed: $reason", error)
             },
             fetch = {
+                Policies.requirePlay(listOf(app.packageName))
                 clientProvider.playClient.delivery
                     .resolve(
                         packageName = app.packageName,

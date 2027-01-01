@@ -11,13 +11,16 @@ import java.io.InputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
+private class PolicyLimit:Exception()
+
 data class Follow(val pkg:String, val url:String)
 data class Offer(
     val pkg:String, val publisher:String, val label:String, val origin:String,
     val revision:String, val bytes:Long, val date:String, val issue:String="",
-    val code:Long=0, val version:String="", val download:String="", val cert:String="", val hint:String=""
+    val code:Long=0, val version:String="", val download:String="", val cert:String="", val hint:String="",val stage:String="metadata",
+    val evidence:String="",val verification:String="unverified",val local:Boolean=false
 ) {
-    val remote get() = download.isEmpty()
+    val remote get() = download.isEmpty() && !local
     val sourceKey get() = "$pkg|$publisher|$label|$origin"
     val key get() = "$sourceKey|$revision"
 }
@@ -33,10 +36,15 @@ class Tracked(context:Context) {
         set(v) { prefs.edit().putString("server",v).apply() }
     fun followed()=gson.fromJson(prefs.getString("links","[]"),Array<Follow>::class.java).toList()
     fun follow(links:List<Follow>) {
+        Policies.protect(links.map { it.pkg })
         prefs.edit().putString("links",gson.toJson(links.distinct())).apply()
         clearCatalog()
     }
-    fun cache():Snapshot? = prefs.getString("catalog",null)?.let { gson.fromJson(it,Snapshot::class.java) }
+    fun cache():Snapshot? = if(!prefs.getBoolean("tracked2",false)) null else prefs.getString("catalog",null)?.let {
+        gson.fromJson(it,Snapshot::class.java).let { snap -> snap.copy(items=snap.items.filter { o ->
+            Policies.rank(o)!=Int.MAX_VALUE || o.stage=="empty"
+        }) }
+    }
     fun clearCatalog()=prefs.edit().remove("catalog").apply()
     fun protectedPackages()=followed().map { it.pkg }.toSet()+prefs.getStringSet("protected",emptySet()).orEmpty()
     fun last(o:Offer):String {
@@ -51,11 +59,16 @@ class Tracked(context:Context) {
             .putLong("at:"+o.key,installed(o.pkg)?.lastUpdateTime ?: 0L).apply()
     }
     fun pinned(pkg:String)=prefs.getBoolean("pin:$pkg",false)
-    fun skipped(o:Offer)=prefs.getBoolean("skip:${o.key}",false)
-    fun toggle(key:String) = prefs.edit().putBoolean(key,!prefs.getBoolean(key,false)).apply()
+    fun skipped(o:Offer)=prefs.getBoolean("skip:${o.key}",false) || prefs.getBoolean("skip:${o.pkg}|${o.publisher}|${o.label}|${o.revision}",false)
+    fun resetSkipped(p:String) {
+        val edit=prefs.edit().remove("skips:$p")
+        prefs.all.keys.filter {it.startsWith("skip:$p|")}.forEach {edit.remove(it)}
+        edit.apply()
+    }
+    fun toggle(key:String) { prefs.edit().putBoolean(key,!prefs.getBoolean(key,false)).apply(); Policies.changed() }
     fun forgetServer(){
         PrivateSSH.forget()
-        prefs.edit().remove("server").remove("catalog").remove("protected").apply()
+        prefs.edit().remove("server").remove("catalog").remove("syncToken").remove("conflict").apply()
     }
     @Suppress("DEPRECATION")
     fun installed(pkg:String)=try { app.packageManager.getPackageInfo(pkg,0) }
@@ -86,7 +99,11 @@ class Tracked(context:Context) {
                 }
             if(hash==o.revision) return o.copy(issue="Installed file")
         }
-        if(o.remote) return o.copy(hint=if(o.code>pkg.code()) "Higher version code • verify APK" else "Same code • verify file")
+        if(o.remote) return o.copy(hint=when{
+            o.code>pkg.code()->"Higher version code • verify APK"
+            o.code<pkg.code()->"Lower version code • inspect only"
+            else->"Same code • verify file"
+        })
         val old=previous?.items?.firstOrNull { it.sourceKey==o.sourceKey }
         val hint=when {
             old==null -> "First check • verify version"
@@ -97,15 +114,83 @@ class Tracked(context:Context) {
         return o.copy(hint=hint)
     }
 
-    fun refresh():Snapshot = synchronized(lock) {
+    private fun request(spec:String,cmd:String):JSONObject=PrivateSSH.request(spec,cmd){stream ->
+        val buf=ByteArray(1048577)
+        var total=0
+        while(total<buf.size) {
+            val n=stream.read(buf,total,buf.size-total)
+            if(n<0)break
+            total+=n
+        }
+        require(total in 1 until buf.size)
+        JSONObject(String(buf,0,total,Charsets.UTF_8)).also { require(it.getInt("schema")==2) }
+    }
+    val conflict get()=prefs.contains("conflict")
+    fun keepLocal(){
+        prefs.edit().putString("syncToken",prefs.getString("conflict","")).remove("conflict").apply()
+    }
+    fun history(pkg:String)=prefs.getString("history:"+pkg,"").orEmpty().lines().filter {it.isNotBlank()}
+    fun rememberInstall(pkg:String,stamp:String) {
+        prefs.edit().putString("history:"+pkg,(listOf(stamp)+history(pkg)).distinct().take(8).joinToString("\n")).apply()
+    }
+    private fun sync(spec:String,profiles:Set<String>,links:List<Follow>):String {
+        val items=JSONObject()
+        for(p in profiles+links.map {it.pkg}){
+            val current=installed(p) ?: continue
+            confirmPending(p)
+            val chain=Policies.book.rules(p)
+            val exclusive=chain.map { it.exclusive }.filter { it.isNotEmpty() }.distinct()
+            val sources=if(exclusive.size>1)emptyList() else Policies.sources(p).filter { if(p in profiles) it in feeds else it=="Direct asset" }
+            val descriptors=org.json.JSONArray()
+            if("Direct asset" in sources)for(sub in links.filter {it.pkg==p}){
+                val asset=Asset.parse(sub.url)
+                val probe=Offer(p,"Direct asset",asset.file,asset.page,"",0,"")
+                if(Policies.rank(probe)==Int.MAX_VALUE)continue
+                descriptors.put(JSONObject().put("repo",asset.owner+"/"+asset.repo)
+                    .put("tag",asset.tag.orEmpty()).put("file",asset.file))
+            }
+            val skipped=prefs.getStringSet("skips:$p",emptySet()).orEmpty().toList().takeLast(40)
+            items.put(p,JSONObject().put("links",descriptors).put("sources",org.json.JSONArray(sources))
+                .put("only",exclusive.firstOrNull().orEmpty())
+                .put("ignore",org.json.JSONArray(chain.flatMap {it.ignore}.distinct()))
+                .put("prefer",chain.lastOrNull {it.favourite.isNotEmpty()}?.favourite.orEmpty())
+                .put("signer",installedSigner(p)).put("code",current.code()).put("skip",org.json.JSONArray(skipped.sorted()))
+                .put("history",org.json.JSONArray(history(p))))
+        }
+        val body=JSONObject().put("schema",2).put("base",prefs.getString("syncToken","")).put("items",items)
+        val enc=android.util.Base64.encodeToString(body.toString().toByteArray(),11)
+        if(enc.length>48000)throw PolicyLimit()
+        val ack=request(spec,"sync2 $enc")
+        val token=ack.getString("token")
+        require(hex64.matches(token) && spec==server)
+        if(ack.getBoolean("conflict")){
+            prefs.edit().putString("conflict",token).apply()
+            error("Policy conflict")
+        }
+        prefs.edit().putString("syncToken",token).remove("conflict").apply()
+        return token
+    }
+    fun skip(o:Offer) {
+        val key="skips:${o.pkg}"
+        val old=prefs.getStringSet(key,emptySet()).orEmpty()
+        prefs.edit().remove("skip:${o.pkg}|${o.publisher}|${o.label}|${o.revision}").putBoolean("skip:${o.key}",!skipped(o))
+            .putStringSet(key,if(skipped(o))old-o.revision else old+o.revision).apply()
+    }
+    fun refresh(only:String=""):Snapshot = synchronized(lock) {
+        check(!Policies.invalid) { "Invalid source rules" }
         val spec=server
         val links=followed()
         val items=mutableListOf<Offer>()
         val errors=mutableListOf<String>()
         val previous=cache()
+        val startBook=Policies.book
+        if(only.isNotEmpty())items+=previous?.items.orEmpty().filter { it.pkg!=only }
         val responses=mutableMapOf<String,Result<JSONObject>>()
-        for (sub in links) {
+        if(spec.isBlank()) for (sub in links) {
+            if(only.isNotEmpty() && sub.pkg!=only)continue
             val a=Asset.parse(sub.url)
+            val probe=Offer(sub.pkg,"GitHub · ${a.owner}/${a.repo}",a.file,a.page,"",0,"",download=a.subscription)
+            if(Policies.rank(probe)==Int.MAX_VALUE)continue
             try {
                 val release=responses.getOrPut(a.api) { runCatching { github(a) } }.getOrThrow()
                 val assets=release.getJSONArray("assets")
@@ -126,20 +211,17 @@ class Tracked(context:Context) {
             }
         }
         if(spec.isNotBlank()) try {
-            val data=PrivateSSH.request(spec,"catalog"){ stream ->
-                val buf=ByteArray(1048577)
-                var total=0
-                while(total<buf.size) {
-                    val n=stream.read(buf,total,buf.size-total)
-                    if(n<0) break
-                    total+=n
-                }
-                require(total in 1 until buf.size)
-                JSONObject(String(buf,0,total,Charsets.UTF_8))
-            }
-            require(data.getInt("schema")==1)
-            val profiles=data.getJSONArray("packages")
+            val hello=request(spec,"profiles2")
+            val profiles=hello.getJSONArray("packages")
             val managed=(0 until profiles.length()).map { profiles.getString(it) }.toSet()
+            Policies.protect(managed)
+            val token=sync(spec,managed,links)
+            val requested=managed+links.map { it.pkg }
+            check(startBook==Policies.book)
+            val data=if(only.isEmpty() || only in requested)
+                request(spec,"catalog2 $token"+if(only.isNotEmpty())" $only" else "")
+            else JSONObject().put("offers",org.json.JSONArray()).put("errors",org.json.JSONArray()).put("token",token)
+            require(data.getString("token")==token)
             val missing=data.getJSONArray("errors")
             for(i in 0 until missing.length())errors+="${missing.getString(i)} unavailable • retry later"
             val offers=data.getJSONArray("offers")
@@ -147,35 +229,40 @@ class Tracked(context:Context) {
             for(i in 0 until offers.length()) {
                 val r=offers.getJSONObject(i)
                 val pkg=r.getString("pkg")
-                require(pkg in managed)
+                require(pkg in requested)
                 if(installed(pkg)==null) continue
                 val issue=r.getString("issue")
+                if(r.getString("source")=="Direct asset"){
+                    require(links.any { it.pkg==pkg && Asset.parse(it.url).let { a->
+                        a.page==r.getString("link") && a.file==r.getString("edition")
+                    } })
+                }
                 val link=r.getString("link")
                 require(link.isBlank() || link.startsWith("https://"))
                 val entry=Offer(pkg,r.getString("source"),r.getString("edition"),link,
                     r.getString("sha"),r.getLong("size"),r.getString("date"),issue,
-                    r.getLong("code"),r.getString("version"),cert=r.getString("cert"))
+                    r.getLong("code"),r.getString("version"),cert=r.getString("cert"),stage=r.getString("stage"),evidence=r.getString("evidence"),verification=r.getString("verification"))
                 if(issue.isBlank())require(hex64.matches(entry.revision) && hex64.matches(entry.cert) &&
                     entry.bytes in 1..629145600 && entry.code>0)
-                remote+=entry
+                if(Policies.rank(entry)!=Int.MAX_VALUE)remote+=entry
             }
-            for(pkg in managed) if(remote.none { it.pkg==pkg } && installed(pkg)!=null)
-                remote+=Offer(pkg,"Private repository","No release found","","",0,"","No matching listing")
+            for(pkg in requested) if((only.isEmpty() || only==pkg) && remote.none { it.pkg==pkg } && installed(pkg)!=null)
+                remote+=Offer(pkg,"Private repository","No release found","","",0,"","No matching listing",stage="empty")
             check(spec==server)
             prefs.edit().putStringSet("protected",managed).apply()
             items+=remote
-        } catch (_:Exception) {
-            errors+="Private repository unavailable. Check Tailscale, pairing and repository status."
-            previous?.items?.filter { it.remote }?.forEach { items+=it.copy(issue="Stale • retry repository") }
+        } catch (error:Exception) {
+            errors+=if(error is PolicyLimit)"Too many active subscriptions for one sync. Reduce links or match decisions. Local restrictions retained." else if(conflict)"Policy conflict. Review local policies before replacing server preferences." else "Private repository unavailable. Check Tailscale and pairing. Local restrictions retained."
+            previous?.items?.filter { it.remote && (only.isEmpty() || it.pkg==only) }?.forEach { items+=it.copy(issue="Stale • retry repository") }
         }
-        check(spec==server && links==followed())
+        check(spec==server && links==followed() && Policies.book==startBook)
         val snapshot=Snapshot(System.currentTimeMillis(),items.distinctBy { it.key+"|"+it.version }.map { describe(it,previous) },errors)
-        prefs.edit().putString("catalog",gson.toJson(snapshot)).apply()
+        prefs.edit().putBoolean("tracked2",true).putString("catalog",gson.toJson(snapshot)).apply()
         snapshot
     }
 
     fun fetch(o:Offer, target:File, progress:(Long)->Unit):String {
-        require(o.issue.isBlank() && !pinned(o.pkg) && !skipped(o) && cache()?.items?.any { it.key==o.key && it.issue.isEmpty() && it.bytes==o.bytes && it.cert==o.cert }==true)
+        require(Policies.rank(o)!=Int.MAX_VALUE && o.issue.isBlank() && !pinned(o.pkg) && !skipped(o) && cache()?.items?.any { it.key==o.key && it.issue.isEmpty() && it.bytes==o.bytes && it.cert==o.cert }==true)
         fun receive(stream:InputStream):String {
             val sum=MessageDigest.getInstance("SHA-256")
             var total=0L
@@ -196,7 +283,10 @@ class Tracked(context:Context) {
             require(total==o.bytes && (sha==o.revision || (!o.remote && o.revision.startsWith("metadata:"))))
             return sha
         }
-        if(o.remote)return PrivateSSH.request(server,"fetch ${o.revision}",::receive)
+        if(o.remote){
+            val token=prefs.getString("syncToken","").orEmpty()
+            return PrivateSSH.request(server,"fetch2 $token ${o.revision}",::receive)
+        }
         val a=Asset.parse(o.download)
         require(followed().any { it.pkg==o.pkg && Asset.parse(it.url).let { ref ->
             ref.page==o.origin && ref.file==a.file && ref.owner==a.owner && ref.repo==a.repo } })

@@ -3,7 +3,25 @@ name: Android Build
 on: [push, pull_request]
 
 jobs:
+  tracked:
+    if: github.ref == 'refs/heads/feature/private-release-sources' || github.head_ref == 'feature/private-release-sources'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-java@v4
+      with:
+        distribution: 'temurin'
+        java-version: '17'
+    - name: Test and build unsigned Tracked preview
+      run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assemblePreview
+
   build:
+    if: github.ref != 'refs/heads/feature/private-release-sources' && github.head_ref != 'feature/private-release-sources'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4

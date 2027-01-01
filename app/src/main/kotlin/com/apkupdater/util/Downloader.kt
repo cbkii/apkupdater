@@ -303,6 +303,7 @@ class Downloader(
         val call = clientFor(url).newCall(request)
         registerCall(id, call)
         try {
+            com.apkupdater.tracked.Policies.recheckRequest(id)
             call.execute().use { response ->
                 // Our partial is stale or already past the end of the file — start over.
                 if (response.code == 416) {
@@ -510,6 +511,7 @@ class Downloader(
         val call = clientFor(url).newCall(downloadRequest(url))
         registerCall(id, call)
         val response = try {
+            com.apkupdater.tracked.Policies.recheckRequest(id)
             call.execute()
         } catch (t: Throwable) {
             unregisterCall(id, call)
@@ -538,6 +540,7 @@ class Downloader(
         val call = clientFor(url).newCall(downloadRequest(url))
         registerCall(id, call)
         val response = try {
+            com.apkupdater.tracked.Policies.recheckRequest(id)
             call.execute()
         } catch (t: Throwable) {
             unregisterCall(id, call)

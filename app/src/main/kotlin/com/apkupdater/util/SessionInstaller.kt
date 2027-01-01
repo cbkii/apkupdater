@@ -1,5 +1,7 @@
 package com.apkupdater.util
 
+import com.apkupdater.tracked.Policies
+
 import android.app.PendingIntent
 import android.app.PendingIntent.FLAG_MUTABLE
 import android.content.Context
@@ -141,6 +143,7 @@ class SessionInstaller(
                 acquireCommitLock(id)
                 val pending = PendingIntent.getBroadcast(context, id, intent, FLAG_MUTABLE)
                 try {
+                    Policies.recheck(id,packageName)
                     session.commit(pending.intentSender)
                     committed = true
                     AppJournal.add("SessionInstaller", "Committed #$id $packageName")

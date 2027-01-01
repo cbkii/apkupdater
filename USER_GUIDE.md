@@ -1,54 +1,55 @@
-# APKUpdater Preview · Tracked releases
+# APKUpdater Tracked · Preview 2
 
-Install `APKUpdater-Tracked-preview.apk` yourself and open **APKUpdater Preview**.
-This test build has its own package, storage and signing key. Your regular APKUpdater stays in place.
-Use **Tracked** on Home or Updates. The first visit opens **Sources**.
-GitHub works independently of private pairing.
+Upgrade Preview 1 in place by opening **APKUpdater-Tracked-preview2.apk** from the maintainer draft. Check the SHA-256 against **SHA256SUMS**. Cancel if Android offers to remove the existing app. Keep the same package, key and data. The regular APKUpdater installation is independent.
 
-## Track an APK on GitHub
+## Start here
 
-1. Paste a direct GitHub release APK link into **Sources**.
-   Alternatively, paste a release page, tap **Browse APKs**, filter by file name and select the exact edition and CPU architecture.
-2. Type the installed app's name or package, tap its match and select **Track asset**.
-3. Tap **Check**. Use the filter to narrow the results.
-4. A first check establishes a baseline. If the asset differs, tap **Download & verify** to see its actual version, signer, permissions and file hash.
-5. Stop at the report to test without installing. Use **Discard file** to remove the cached download.
+1. Open **Tracked** from Home or Updates. An existing pairing carries over. Do not forget it or generate another key.
+2. Open **Policies → Import** to load your private JSON if you have one. Review the group counts and conflicts. Choose **Merge · use incoming** to apply your file's priorities while keeping unrelated local entries. Tap **Apply preview**.
+3. Return to Tracked and tap **Check**. With a private server configured, keep its network route connected. A first run can take several minutes. Subsequent checks reuse files and previous analysis.
+4. Filter by app or publisher. **Ready** lists offers available for review. Expand **Details** for alternatives, source order, acquisition stage, compatibility, earlier releases and confirmation history.
+5. Select **Download & verify**. Read the identity, version, signature, permission changes, file digest and warnings. Stop here to test safely. **Discard file** removes the reviewed temporary copy.
 
-### Choosing a link
+## Policies
 
-* A direct link such as `https://github.com/OWNER/REPO/releases/download/all/app.apk` follows exactly the file on tag `all`, even if the publisher replaces it in place.
-* `https://github.com/OWNER/REPO/releases/latest/download/app.apk` follows that exact filename across releases designated latest by GitHub.
-* Pasting a page ending in `/releases` or `/releases/latest` opens the latest file list. A page ending in `/releases/tag/all` keeps the tag fixed.
-* If a publisher changes the filename, select the new one yourself. A missing file or failed check keeps the old result marked stale. A stale result cannot be installed.
+Open **Policies → + Create group**, type a name, choose eligibility, search by application name or exact package, select members and save. Select all operates on the filtered set. Edit a group to rename, duplicate or delete it. **Select apps · bulk override** writes the chosen rule to the selected apps. Existing per-app rules can be edited individually.
 
-The check uses the asset's SHA-256 when available. Without a digest it compares the asset ID, update time and length. Metadata alone cannot establish that a file has changed or that it is newer. A replacement with identical metadata and no digest can be missed.
-The app requests public release metadata directly from GitHub. Repeated requests may hit GitHub's anonymous rate limit.
+- **inherit** adds no eligibility constraint. Existing tracked subscriptions have a protective default that excludes ordinary stores.
+- **standard** allows ordinary APKUpdater providers subject to the global repository switches.
+- **modified** permits private mod feeds and your explicitly tracked direct assets.
+- **developer** permits configured projects and your explicit direct assets. You are responsible for choosing a genuine developer or intended fork.
+- **selected** permits only checked providers. An empty selection blocks all.
+- **no-play** excludes Play. **paused** blocks all providers. The card's **Pause** switch is an independent hold.
 
-**Asset changed** means the publisher's file or its identifying metadata changed.
-A higher Android version code indicates a newer build. For equal codes the review also compares simple dotted version names. An older numeric name at equal code is held. A same-code rebuild can contain different patches. Check the edition and publisher before accepting it.
+All matching restrictions apply together. A denial wins over a preference or an app override. A missing feed never adds another provider. Provider order is configurable globally, per group and per app. Tap a provider to move it first. For ordinary Update all, an explicit store preference comes before previous installation provenance.
 
-## Private repository
+Local restrictions survive loss of connectivity, removal of an asset and forgetting the private server. To release a retained package back to ordinary stores, explicitly apply **standard** and check any other restrictions. These controls apply inside this preview only. Other updaters, Android and the Google Play Store keep their own settings.
 
-Your server needs a compatible restricted SSH feed. A normal Telegram login or GitHub token is never entered into APKUpdater.
+**Export** writes private schema 2 policy JSON. It contains group membership, priority, app rules and match decisions. Keep it private. Pairing credentials, tracked links, card pauses, skip history and installed files are separate. HMA template imports read membership only, deduplicate exact names and retain missing packages as dormant entries. Review selected groups before applying. No HMA configuration is edited. **Replace all** removes omitted rules. **Undo** restores the preceding saved policy set.
 
-1. Connect to your tailnet. In **Tracked → Sources**, paste the server pairing code supplied through your trusted connection. It contains a login name, tailnet address and public host key.
-2. Tap **Set up pairing**, then **Copy app public key**. The private key stays in Android Keystore.
-3. Approve that public key through your existing trusted administrative connection. Grant only the restricted feed command. Never add the key as an unrestricted shell key.
-4. Tap **Check**. The first refresh may take several minutes. The app filters the returned profiles locally to installed packages. Look for Telegram or other publisher names. Some listings have a **Source** link for manual review only.
+## Sources and matching
 
-The repository handles the approved release sources. The preview does not sign in to Telegram, copy chats or ask for your existing SSH key.
-A source that needs a browser challenge or lacks a verified standalone APK can remain a listing without a download button.
+Under **Sources**, paste a GitHub release page to browse APKs or paste an exact asset URL. Select the intended installed app. **Track asset** saves the mapping. Use **Correct match** to replace a mistaken assignment.
 
-## Everyday use
+- A link ending in `/releases/download/TAG/NAME.apk` follows that tag and filename.
+- A link ending in `/releases/latest/download/NAME.apk` follows that filename on the latest release.
+- The release browser requests public metadata directly. A paired check delegates acquisition and inspection to the server. Unpaired GitHub checks use the phone and compare GitHub digests or, when missing, asset ID, timestamp and size. Replacements without a digest or changed metadata can be missed.
+- No file is executed during inspection. A changed file at the same Android version code may be a rebuild. Different DEX hashes alone cannot establish the runtime effect.
 
-* **Tracked → Check** refreshes both kinds of sources. **Sources** lets you remove individual GitHub links.
-* **Pin** pauses a package across tracked sources. **Skip** hides the install action for this particular revision. Use **Unpin** or **Restore** to undo.
-* **Download & verify** fetches one APK into private cache. Files over 600 MiB, incompatible packages, mismatched signers, unsupported split installs and older builds cannot proceed. A matching signer alone cannot confirm the publisher's claims or preserve every patch.
-* **Review in Android installer** rechecks the file and opens Android for your decision. Cancel to leave the installed app untouched. If you choose to install, tap **Check** afterwards.
-* Tracked packages are excluded from ordinary update checks and batch installation in this preview once the GitHub link is saved or the private catalogue has loaded. Other updater apps have their own settings.
-* Optional alerts require **Include in scheduled checks** under Sources, regular scheduling in APKUpdater settings and Android notification permission. Leave them off for manual checks. A notice means there is something to review. Checks do not install files.
-* If a transfer fails, check connectivity and free space, then tap **Check** and retry. After an SSH error, check tailnet access, pairing and the server's host key. Do not disable host verification.
+Use **Confirm / prefer**, **Only this edition**, **Prefer publisher**, **Only this provider** or **Ignore this match** in Details. **Skip** refers to a revision. **Reset match decisions** clears matching and skip choices. Provider exclusions and explicit priority remain editable in Policies. Correction never changes the package embedded in an APK. An incompatible file still requires a different build.
 
-## Disconnect or undo
+The private repository must support protocol 2. Initial pairing requires a dedicated app public key approved by the server operator and the verified server pairing code. Keep strict host verification enabled. **Check** sends effective private provider choices for managed packages, their installed codes and public signer digests, explicit tracked GitHub links, match decisions and limited install receipts. Raw templates and the full installed application list stay on the device. Local changes are applied immediately and synced on the next check. If a revision conflicts, inspect local choices before choosing **Replace server rules with local choices**. Separate local policy files are needed to recover full group definitions.
 
-Revoke the app key on the server first. Then choose **Forget server and local key**. Removing the preview leaves the regular APKUpdater and other apps installed. Removing the preview cannot roll back a separate APK you chose to install.
+## Review, retry and install
+
+**Retry** checks one application. A queued job needs another check. A mirror may require human verification or have no supported download control. Use **Source** to visit the publisher yourself and **Details → Import APK** for a manually obtained file. Verify the actual origin. Expected digests are enforced when known. An unverified listing alone never establishes compatibility.
+
+**Sources → Tracked installer** remembers **Always ask**, **Android system** or **App Manager**. A reviewed file lets you change that choice for one installation. App Manager must be installed and its installer activity enabled. For supported split archives choose App Manager. The preview checks package, code and signer across APK entries. Complex bundles, expansion data and unverified sets may be held. Confirm the appropriate split set in the installer. Ordinary repository installations retain their existing flow.
+
+Android makes the final installation decision. A public test key does not establish provenance. An embedded APK needs separate review. A valid rotated signer still needs platform approval. A different signer without a compatible rotation or a lower Android code requires the correct release for your installation. Keep the installed edition and data. Never uninstall just to clear an error.
+
+Cancel to leave the app untouched. A return from the installer is inconclusive until installed bytes are confirmed. Use **Check** after a delayed installation. Review pending files again after a failed transfer, stale result or changed policy. Scheduled checks are optional and require both normal scheduling and **Include in scheduled checks**. No automatic installation is added.
+
+## Recovery
+
+Use **Policies → Undo** or import a previous private export. To pause private checks, turn off scheduled checks and avoid Check. Keep the pairing intact. Forgetting the server clears the local key and requires new approval. A lower version code generally cannot replace this build in place. Keep the signed preview and use a higher-code corrective build if needed. Reverting the server or guide does not revert APKs or app data.

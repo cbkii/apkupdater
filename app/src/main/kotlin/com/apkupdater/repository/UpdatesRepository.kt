@@ -1,5 +1,7 @@
 package com.apkupdater.repository
 
+import com.apkupdater.tracked.Policies
+
 import android.util.Log
 import com.apkupdater.data.ui.ApkMirrorSource
 import com.apkupdater.data.ui.AppGallerySource
@@ -92,22 +94,22 @@ class UpdatesRepository(
                 // every source compares against that the way it compares against an installed one.
                 // Their cards come back marked, for the Updates tab's other side.
                 val watched = watchList.notInstalled().associateBy { it.packageName }
-                val tracked = appsRepository.trackedPackages()
+
                 val filtered = (apps.filter { !it.ignored } + watched.values.map { it.toAppInstalled() })
-                    .filterNot { it.packageName in tracked }
+                fun eligible(source: Source) = Policies.eligible(filtered,source.name){it.packageName}
                 val sourceNames = mutableListOf<String>()
                 val sourceFlows = mutableListOf<Flow<List<AppUpdate>>>()
                 val sourceObjs = mutableListOf<Source>()
-                if (include(ApkMirrorSource)) { sourceNames.add("ApkMirror"); sourceObjs.add(ApkMirrorSource); sourceFlows.add(apkMirrorRepository.updates(filtered)) }
-                if (include(GitHubSource)) { sourceNames.add("GitHub"); sourceObjs.add(GitHubSource); sourceFlows.add(gitHubRepository.updates(filtered)) }
-                if (include(FdroidSource)) { sourceNames.add("F-Droid"); sourceObjs.add(FdroidSource); sourceFlows.add(fdroidRepository.updates(filtered)) }
-                if (include(IzzySource)) { sourceNames.add("Izzy"); sourceObjs.add(IzzySource); sourceFlows.add(izzyRepository.updates(filtered)) }
-                if (include(AptoideSource)) { sourceNames.add("Aptoide"); sourceObjs.add(AptoideSource); sourceFlows.add(aptoideRepository.updates(filtered)) }
-                if (include(ApkPureSource)) { sourceNames.add("APKPure"); sourceObjs.add(ApkPureSource); sourceFlows.add(apkPureRepository.updates(filtered)) }
-                if (include(GitLabSource)) { sourceNames.add("GitLab"); sourceObjs.add(GitLabSource); sourceFlows.add(gitLabRepository.updates(filtered)) }
-                if (include(PlaySource)) { sourceNames.add("Play"); sourceObjs.add(PlaySource); sourceFlows.add(playRepository.updates(filtered)) }
-                if (include(RuStoreSource)) { sourceNames.add("RuStore"); sourceObjs.add(RuStoreSource); sourceFlows.add(ruStoreRepository.updates(filtered)) }
-                if (include(AppGallerySource)) { sourceNames.add("AppGallery"); sourceObjs.add(AppGallerySource); sourceFlows.add(appGalleryRepository.updates(filtered)) }
+                if (include(ApkMirrorSource)) { sourceNames.add("ApkMirror"); sourceObjs.add(ApkMirrorSource); sourceFlows.add(apkMirrorRepository.updates(eligible(ApkMirrorSource))) }
+                if (include(GitHubSource)) { sourceNames.add("GitHub"); sourceObjs.add(GitHubSource); sourceFlows.add(gitHubRepository.updates(eligible(GitHubSource))) }
+                if (include(FdroidSource)) { sourceNames.add("F-Droid"); sourceObjs.add(FdroidSource); sourceFlows.add(fdroidRepository.updates(eligible(FdroidSource))) }
+                if (include(IzzySource)) { sourceNames.add("Izzy"); sourceObjs.add(IzzySource); sourceFlows.add(izzyRepository.updates(eligible(IzzySource))) }
+                if (include(AptoideSource)) { sourceNames.add("Aptoide"); sourceObjs.add(AptoideSource); sourceFlows.add(aptoideRepository.updates(eligible(AptoideSource))) }
+                if (include(ApkPureSource)) { sourceNames.add("APKPure"); sourceObjs.add(ApkPureSource); sourceFlows.add(apkPureRepository.updates(eligible(ApkPureSource))) }
+                if (include(GitLabSource)) { sourceNames.add("GitLab"); sourceObjs.add(GitLabSource); sourceFlows.add(gitLabRepository.updates(eligible(GitLabSource))) }
+                if (include(PlaySource)) { sourceNames.add("Play"); sourceObjs.add(PlaySource); sourceFlows.add(playRepository.updates(eligible(PlaySource))) }
+                if (include(RuStoreSource)) { sourceNames.add("RuStore"); sourceObjs.add(RuStoreSource); sourceFlows.add(ruStoreRepository.updates(eligible(RuStoreSource))) }
+                if (include(AppGallerySource)) { sourceNames.add("AppGallery"); sourceObjs.add(AppGallerySource); sourceFlows.add(appGalleryRepository.updates(eligible(AppGallerySource))) }
 
                 val totalSources = sourceFlows.size
                 if (totalSources > 0) {
@@ -176,7 +178,7 @@ class UpdatesRepository(
                         // No deduplication — show every source's update so the user
                         // can choose where to install from (e.g. avoid ApkMirror in
                         // favor of GitHub/F-Droid for direct install).
-                        emit(found
+                        emit(found.filter(Policies::permits)
                             .filter { !isVersionDowngrade(it.oldVersion, it.version) }
                             .mapNotNull { update ->
                                 val seen = watched[update.packageName] ?: return@mapNotNull update

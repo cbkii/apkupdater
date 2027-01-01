@@ -1,5 +1,7 @@
 package com.apkupdater.viewmodel
 
+import com.apkupdater.tracked.Policies
+
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
@@ -92,7 +94,7 @@ abstract class InstallViewModel(
         uriHandler: UriHandler,
         notificationPermission: ManagedActivityResultLauncher<String, Boolean>? = null
     ) {
-        if (update.packageName in com.apkupdater.tracked.Tracked(context).protectedPackages()) {
+        if (!Policies.permits(update)) {
             context.startActivity(android.content.Intent(context,com.apkupdater.tracked.TrackedActivity::class.java)
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
             return
@@ -222,6 +224,7 @@ abstract class InstallViewModel(
             return true
         }
         noteShizukuOnce(R.string.shizuku_fallback, SnackType.INFO)
+        Policies.recheck(id,packageName)
         installer.installDownloaded(id, packageName, files, archive = link is Link.Xapk)
         return true
     }
@@ -282,6 +285,7 @@ abstract class InstallViewModel(
      * together — for saving to a folder. Root asks for one as well, see the RuStore branch.
      */
     protected suspend fun resolveLink(update: AppUpdate, singleFile: Boolean = false): Link {
+        Policies.start(update)
         // Walked at install time, never at check time: the file link APKMirror hands out is
         // signed and short-lived. Unlike RuStore below, a failure THROWS — falling back to the
         // page link would download a web page and try to install it.
@@ -290,7 +294,7 @@ abstract class InstallViewModel(
             // Asked before each request: a chain queued behind others is dropped the moment its
             // card is cancelled or the setting is switched off, instead of walking all three pages.
             val resolved = apkMirror.resolve(page.link) {
-                downloader.isCancelled(update.id) || !prefs.apkMirrorDirect.get()
+                !Policies.permits(update) || downloader.isCancelled(update.id) || !prefs.apkMirrorDirect.get()
             }
             return if (resolved.bundle) Link.Xapk(resolved.url, page.size) else Link.Url(resolved.url, page.size)
         }
@@ -457,6 +461,7 @@ abstract class InstallViewModel(
                 val file = downloader.downloadFile(link.link, id)
                 downloader.beginInstall(id)
                 if (rejectWrongPackage(file, packageName, id)) return@runCatching
+                Policies.recheck(id,packageName)
                 val error = installer.rootInstall(file, fake)
                 if (error == null) {
                     if (notifyOnInstall()) snackBar.snackBar(viewModelScope, TextSnack(
@@ -490,6 +495,7 @@ abstract class InstallViewModel(
                 downloader.beginInstall(id)
                 if (rejectWrongPackage(file, packageName, id)) return@runCatching
                 if (shizukuGoneAfterDownload(id, name, packageName, link, listOf(file))) return@runCatching
+                Policies.recheck(id,packageName)
                 installer.shizukuInstall(file, fake)
             }
             is Link.Play -> {
@@ -503,6 +509,7 @@ abstract class InstallViewModel(
                 val tempFiles = pairs.map { it.second }
                 downloader.beginInstall(id)
                 if (shizukuGoneAfterDownload(id, name, packageName, link, tempFiles)) return@runCatching
+                Policies.recheck(id,packageName)
                 installer.shizukuInstallSplit(tempFiles, fake)
             }
             is Link.Xapk -> {
@@ -511,12 +518,14 @@ abstract class InstallViewModel(
                 }
                 downloader.beginInstall(id)
                 if (shizukuGoneAfterDownload(id, name, packageName, link, listOf(file))) return@runCatching
+                Policies.recheck(id,packageName)
                 installer.shizukuInstallXapk(file, fake)
             }
             is Link.Splits -> {
                 val files = downloadParts(id, link)
                 downloader.beginInstall(id)
                 if (shizukuGoneAfterDownload(id, name, packageName, link, files)) return@runCatching
+                Policies.recheck(id,packageName)
                 installer.shizukuInstallSplit(files, fake)
             }
             else -> {
@@ -562,6 +571,7 @@ abstract class InstallViewModel(
                 val streams = mutableListOf<java.io.InputStream>()
                 try {
                     tempFiles.forEach { streams += it.inputStream() }
+                    Policies.recheck(id,packageName)
                     installer.playInstall(id, packageName, streams)
                 } finally {
                     streams.forEach { runCatching { it.close() } }
@@ -589,6 +599,7 @@ abstract class InstallViewModel(
                 val files = downloadParts(id, link)
                 downloader.beginInstall(id)
                 // One session for all the parts; the files are deleted whatever happens.
+                Policies.recheck(id,packageName)
                 installer.installDownloaded(id, packageName, files, archive = false)
             }
             is Link.Xapk -> {
@@ -598,6 +609,7 @@ abstract class InstallViewModel(
                         installLog.emitProgress(AppInstallProgress(id, 0L, result.size))
                     }
                     // Same as the Play branch: the transfer happens inside installXapk.
+                    Policies.recheck(id,packageName)
                     installer.installXapk(id, packageName, result.stream, result.size)
                 } else {
                     // downloadStreamWithSize swallows its own exceptions and returns null, so
@@ -822,6 +834,7 @@ abstract class InstallViewModel(
     // Runs in the process-lifetime scope so the download survives leaving the app;
     // begin()/end() keep the foreground service (and its notification) alive meanwhile.
     fun downloadToFolder(update: AppUpdate) {
+        if (!Policies.permits(update)) return
         // One save per card at a time. Until the card showed progress, every further tap
         // queued another complete download: four copies of Continuity Service on 2026-09-29.
         if (!folderDownloads.add(update.id)) return

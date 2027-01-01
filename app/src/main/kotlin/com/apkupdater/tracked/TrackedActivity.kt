@@ -1,6 +1,8 @@
 package com.apkupdater.tracked
 
 import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -13,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -43,143 +46,222 @@ class TrackedActivity: ComponentActivity() {
 @Composable private fun TrackedScreen(store:Tracked, close:()->Unit) {
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
+    val prefs=remember {context.getSharedPreferences("tracked",Context.MODE_PRIVATE)}
     var config by remember { mutableStateOf(store.server.isEmpty() && store.followed().isEmpty()) }
+    var policy by remember {mutableStateOf(false)}
     var snapshot by remember { mutableStateOf(store.cache()) }
     var message by remember { mutableStateOf("") }
     var task by remember { mutableStateOf<Job?>(null) }
     var review by remember { mutableStateOf<Review?>(null) }
     var filter by remember { mutableStateOf("") }
+    var category by remember {mutableStateOf("All")}
     var revision by remember { mutableIntStateOf(0) }
-    val busy=task!=null
-    fun job(start:String, block:suspend ()->Unit) {
-        if(task!=null)return
-        message=start
-        task=scope.launch {
-            try {
-                block()
-            } catch(_:CancellationException){message="Cancelled"}
-            catch(_:com.jcraft.jsch.JSchException){message="SSH failed. Check Tailscale, the server pin and app approval."}
-            catch(_:java.net.SocketTimeoutException){message="Transfer timed out. Reconnect and tap Check."}
-            catch(_:java.io.IOException){message="Could not read the complete APK. Check storage and connectivity."}
-            catch(_:Exception){message="Could not verify this file. Tap Check to refresh, then retry."}
-            finally {task=null}
+    var manual by remember {mutableStateOf<Offer?>(null)}
+    var installer by remember {mutableStateOf(prefs.getString("installer2","Always ask")!!)}
+    val apps by produceState<List<Pair<String,String>>>(emptyList()) {
+        value=withContext(Dispatchers.IO){
+            val pm=store.app.packageManager
+            pm.getInstalledApplications(0).map { it.packageName to it.loadLabel(pm).toString() }.sortedBy { it.second.lowercase() }
         }
     }
-    fun refresh()=job("Checking release assets and private repository…") {
-        snapshot=withContext(Dispatchers.IO){store.refresh()}
-        message="Checked • tap a file to verify its version"
+    val busy=task!=null
+    fun job(start:String,block:suspend ()->Unit) {
+        if(task!=null)return
+        message=start
+        val pending=scope.launch(start=CoroutineStart.LAZY) {
+            try {block()}
+            catch(e:CancellationException){message="Cancelled"}
+            catch(_:com.jcraft.jsch.JSchException){message="SSH failed. Check Tailscale and pairing."}
+            catch(_:Exception){message="Could not complete verification. Check the package, space and connection."}
+            finally {task=null}
+        }
+        task=pending
+        pending.start()
+    }
+    fun refresh(only:String="")=job("Checking permitted sources…") {
+        snapshot=withContext(Dispatchers.IO){store.refresh(only)}
+        message=if(snapshot?.problems.isNullOrEmpty())"Check finished" else "Some checks need attention"
         revision++
     }
-    fun back() {
-        when {
+    fun update(p:String,rule:Rule) {
+        Policies.change(p,rule)
+        snapshot=snapshot?.let {it.copy(items=it.items.filter { o-> Policies.rank(o)!=Int.MAX_VALUE })}
+        message="Saved locally. Check to sync decisions."
+        revision++
+    }
+    fun back(){
+        when{
             task!=null -> task?.cancel()
             review!=null -> review=null
+            policy -> policy=false
             config -> config=false
             else -> close()
         }
     }
-    BackHandler { back() }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=14.dp)) {
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-            TextButton(onClick={back()}) { Text(if(busy)"Cancel" else "Back") }
-            if(review==null) {
-                TextButton(enabled=!busy,onClick={ config=!config; message="" }) {
-                    Text(if(config)"Updates" else "Sources")
+    BackHandler {back()}
+    val filePicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri ->
+        val o=manual
+        if(o!=null && uri!=null)job("Inspecting chosen file…"){
+            review=withContext(Dispatchers.IO){store.importFile(o,uri)}
+            message=""
+        }
+    }
+    val handoff=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){
+        val active=review
+        if(active!=null)job("Checking installed file…"){
+            var found=false
+            repeat(4){
+                if(!found) {
+                    found=withContext(Dispatchers.IO){store.confirmPending(active.offer.pkg)}
+                    if(!found)delay(450)
                 }
-                Button(enabled=!busy,onClick={config=false; refresh()}) {Text("Check")}
+            }
+            if(found){
+                review=null
+                snapshot=null;store.clearCatalog()
+                message="Installed file confirmed. Check to refresh."
+            }else message="Cancelled or installation unconfirmed. Check after the installer finishes."
+            revision++
+        }
+    }
+    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=12.dp)){
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.SpaceBetween) {
+            TextButton(onClick={back()}){Text(if(busy)"Stop" else "Back")}
+            if(review==null && !policy){
+                TextButton(enabled=!busy,onClick={policy=true;message=""}){Text("Policies")}
+                TextButton(enabled=!busy,onClick={config=!config;message=""}){Text(if(config)"List" else "Sources")}
+                Button(enabled=!busy,onClick={config=false;refresh()}){Text("Check")}
             }
         }
-        if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if(message.isNotEmpty()) Text(message,style=MaterialTheme.typography.bodySmall)
-        val selected=review
-        if(selected!=null) {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(selected.offer.pkg,style=MaterialTheme.typography.titleLarge)
-                Text(selected.offer.publisher+" • "+selected.offer.label)
-                Text(selected.report,Modifier.padding(vertical=12.dp))
-                if(selected.allowed) Button(enabled=!busy,onClick={
-                    job("Rechecking the selected APK…") {
-                        val intent=withContext(Dispatchers.IO){store.installer(selected)}
-                        context.startActivity(intent)
-                        message="Handed to Android. Check again after installation."
-                        review=null
-                    }
-                }) { Text("Review in Android installer") }
-                TextButton(enabled=!busy,onClick={selected.file.delete();review=null;message="Local download discarded"}){Text("Discard file")}
-            }
-        } else if(config) {
-            Sources(store,busy) { snapshot=store.cache();message=it;revision++ }
-        } else {
-            val snap=snapshot
-            Text("Tracked updates", style=MaterialTheme.typography.headlineSmall)
-            Text(snap?.let {"Last check • "+DateFormat.getDateTimeInstance().format(Date(it.checked))} ?: "Add an asset or pair a repository in Sources.",
-                style=MaterialTheme.typography.bodySmall)
-            OutlinedTextField(filter,{filter=it},singleLine=true,label={Text("Filter apps or publishers")},modifier=Modifier.fillMaxWidth())
-            val appNames by produceState<Map<String,String?>>(emptyMap(),snap) {
-                value=withContext(Dispatchers.IO) {
-                snap?.items.orEmpty().map { it.pkg }.distinct().associateWith { id ->
-                    runCatching { store.installed(id)?.applicationInfo?.loadLabel(context.packageManager)?.toString() }.getOrNull()
+        if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
+        val active=review
+        if(policy){
+            PolicyEditor(apps){policy=false;message=it;snapshot=store.cache();revision++}
+        }else if(active!=null) {
+            var via by remember(active){mutableStateOf(if(active.bundle)"App Manager" else installer)}
+            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                Text(active.offer.pkg,style=MaterialTheme.typography.titleLarge)
+                Text(active.offer.publisher+" • "+active.offer.label)
+                Text(active.report)
+                if(active.allowed){
+                    val choices=if(active.bundle)listOf("App Manager") else installerOptions.drop(1)
+                    Choices(choices,via,"Install via"){via=it}
+                    Button(enabled=!busy && via in choices,onClick={
+                        job("Rechecking file and installer…"){
+                            val target=runCatching {withContext(Dispatchers.IO){store.installer(active,via)}}.getOrNull()
+                            if(target==null)message="Installer unavailable or checks changed. Review the source or choose another installer."
+                            else {message="Waiting for your decision";handoff.launch(target)}
+                        }
+                    }){Text("Open installer for review")}
                 }
+                TextButton(enabled=!busy,onClick={active.file.delete();review=null;message="File discarded"}){Text("Discard file")}
+                Spacer(Modifier.height(30.dp))
             }
+        }else if(config){
+            Choices(installerOptions,installer,"Tracked installer"){installer=it;prefs.edit().putString("installer2",it).apply()}
+            Sources(store,busy) { snapshot=store.cache();message=it;revision++ }
+        }else{
+            val snap=snapshot
+            if(store.conflict)Button(enabled=!busy,onClick={store.keepLocal();refresh()}){Text("Replace server rules with local choices")}
+            Text(snap?.let {"Checked "+DateFormat.getDateTimeInstance().format(Date(it.checked))} ?: "Tap Check to load releases.",style=MaterialTheme.typography.bodySmall)
+            OutlinedTextField(filter,{filter=it},singleLine=true,label={Text("Find an app or publisher")},modifier=Modifier.fillMaxWidth())
+            val names=remember(apps){apps.toMap()}
+            val groups=remember(snap,revision,category,filter,names){
+                val items=snap?.items.orEmpty().groupBy {it.pkg}
+                (items.keys+Policies.managed.intersect(names.keys)+Policies.book.apps.keys.intersect(names.keys)).mapNotNull {pkg->
+                    val rows=items[pkg].orEmpty().filter {it.stage!="empty" && Policies.rank(it)!=Int.MAX_VALUE}
+                    if(!("$pkg ${names[pkg]} "+rows.joinToString {it.publisher+" "+it.label}).contains(filter.trim(),true))return@mapNotNull null
+                    val ordered=rows.sortedWith(compareBy<Offer> {
+                        when {
+                            store.skipped(it)->6
+                            it.issue=="Installed file"->3
+                            it.issue.isNotBlank()->5
+                            it.verification.endsWith(" review") || store.last(it).startsWith("Held")->4
+                            it.code>0 && it.code<(store.installed(pkg)?.code() ?: 0)->4
+                            else->0
+                        }
+                    }.thenBy {Policies.rank(it)}.thenByDescending {it.code})
+                    val available=ordered.any {it.issue.isEmpty() && !store.skipped(it) && !it.verification.endsWith(" review") && !it.hint.startsWith("Lower") && !store.last(it).startsWith("Held")}
+                    val paused=Policies.sources(pkg).isEmpty()
+                    if(when(category){"Ready"->!available || paused;"Needs review"->ordered.none { it.issue.isNotBlank() && it.issue!="Installed file" || it.verification.endsWith(" review") }
+                        "Paused"->!paused;else->false})null else Triple(pkg,ordered,available && !paused)
+                }.sortedWith(compareByDescending<Triple<String,List<Offer>,Boolean>> {it.third}.thenBy {names[it.first]?:it.first})
             }
-            val offers=remember(snap,filter,revision,appNames) {
-                snap?.items.orEmpty().filter { "${appNames[it.pkg].orEmpty()} ${it.pkg} ${it.publisher} ${it.label}".contains(filter.trim(),true) }
-                    .sortedBy { when { store.pinned(it.pkg)||store.skipped(it)->2; it.issue.isNotEmpty()->1; else->0 } }
-            }
-            LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=10.dp)) {
+            Choices(listOf("All","Ready","Needs review","Paused"),category,"${groups.size} apps"){category=it}
+            LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=10.dp)){
                 items(snap?.problems.orEmpty()){Text(it,color=MaterialTheme.colorScheme.error)}
-                items(offers) { o ->
-                    val pkg=store.installed(o.pkg)
-                    val pinned=remember(o,revision) { store.pinned(o.pkg) }
-                    val skipped=remember(o,revision) { store.skipped(o) }
-                    val state=when {
-                        pinned -> "Pinned"
-                        skipped -> "Skipped"
-                        pkg==null -> "App missing"
-                        o.issue.isNotBlank() -> o.issue
-                        o.code>0 && o.code<pkg.code() -> "Older build"
-                        else -> ""
-                    }
-                    val last=store.last(o)
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp)) {
-                            val name=appNames[o.pkg]
-                            Text(name ?: o.pkg,style=MaterialTheme.typography.titleMedium)
-                            if(name!=null) Text(o.pkg,style=MaterialTheme.typography.bodySmall)
-                            Text(o.publisher+" • "+o.label)
-                            Text("Installed ${pkg?.versionName ?: "—"}"+if(o.version.isEmpty())"" else "  →  ${o.version}")
-                            Text(o.date+"  "+if(o.bytes>0)"${o.bytes/1048576} MiB" else "",style=MaterialTheme.typography.bodySmall)
-                            Text(when {
-                                state.isNotEmpty()->state
-                                last.isNotEmpty()->last
-                                else->o.hint.ifEmpty { "Check file • version unverified" }
-                            },color=MaterialTheme.colorScheme.primary)
-                            if(state.isEmpty())Button(enabled=!busy,onClick={
-                                job("Downloading…") {
-                                    var done=0L
-                                    val r=withContext(Dispatchers.IO) {
-                                        val running=currentCoroutineContext()
-                                        store.review(o) { n ->
-                                            running.ensureActive()
-                                            if(n-done>=1048576 || n==o.bytes) {
-                                                done=n
-                                                message=if(n==o.bytes)"Verifying APK…" else "Downloading ${n*100/o.bytes}%"
+                items(groups,key={it.first}){(pkg,rows,_) ->
+                    var expanded by remember {mutableStateOf(false)}
+                    val pinned=remember(revision){store.pinned(pkg)}
+                    val allowed=remember(revision){Policies.sources(pkg)}
+                    val rule=Policies.book.apps[pkg]?:Rule()
+                    Card(Modifier.fillMaxWidth()){
+                        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                            Text(names[pkg]?:pkg,style=MaterialTheme.typography.titleLarge)
+                            Text(pkg+" • "+(store.installed(pkg)?.versionName?:"Absent"),style=MaterialTheme.typography.bodySmall)
+                            Text(if(allowed.isEmpty())"Paused or excluded" else if(rule.favourite.isNotEmpty())"Preferred • "+rule.favourite.substringBeforeLast("|").replace("|"," · ") else "First eligible • "+allowed.first(),color=MaterialTheme.colorScheme.primary)
+                            Row {
+                                TextButton(enabled=!busy,onClick={expanded=!expanded}){Text(if(expanded)"Less" else "Details (${rows.size})")}
+                                TextButton(enabled=!busy,onClick={store.toggle("pin:$pkg");revision++}){Text(if(pinned)"Resume" else "Pause")}
+                                TextButton(enabled=!busy && allowed.isNotEmpty(),onClick={refresh(pkg)}){Text("Retry")}
+                            }
+                            if(expanded){
+                                val publicKey by produceState(false,pkg,revision){
+                                    value=withContext(Dispatchers.IO){store.installedSigner(pkg)==PUBLIC_TEST}
+                                }
+                                if(publicKey)Text("Installed with the public Android test key. Check publisher independently.",color=MaterialTheme.colorScheme.error)
+                                Text("Allowed • "+allowed.joinToString(" → "))
+                                Text("Rules • "+Policies.book.rules(pkg).joinToString {it.mode}.ifBlank {"default"})
+                                store.history(pkg).forEach {Text("Confirmed • "+it.take(27),style=MaterialTheme.typography.bodySmall)}
+                                TextButton(enabled=!busy,onClick={store.resetSkipped(pkg);update(pkg,rule.copy(favourite="",exclusive="",ignore=emptySet()))}){Text("Reset match decisions")}
+                            }
+                            if(rows.isEmpty())Text(if(snap==null)"Not checked yet" else "No eligible release in this check")
+                            (if(expanded)rows else rows.take(1)).forEach {o->
+                                HorizontalDivider()
+                                val skipped=remember(o,revision){store.skipped(o)}
+                                Text(o.publisher+" • "+o.label,style=MaterialTheme.typography.titleMedium)
+                                Text(o.version.ifBlank {"Version unverified"}+" • "+o.date)
+                                Text(when{
+                                    skipped->"Skipped"
+                                    o.issue.isNotBlank()->o.issue
+                                    store.last(o).isNotBlank()->store.last(o)
+                                    else->o.hint
+                                },color=MaterialTheme.colorScheme.primary)
+                                if(expanded){
+                                    Text("${o.stage} • ${o.verification} • ${o.bytes/1048576} MiB")
+                                    Text(if(Policies.rank(o)<0)"Preferred match" else "Priority ${Policies.rank(o)+1} • compatible offers listed first")
+                                    if(o.evidence.isNotBlank())Text(o.evidence)
+                                }
+                                if(o.issue.isEmpty() && !skipped)Button(enabled=!busy,onClick={
+                                    job("Downloading…"){
+                                        var last=0L
+                                        val result=withContext(Dispatchers.IO){
+                                            val running=currentCoroutineContext()
+                                            store.review(o){n->
+                                                running.ensureActive()
+                                                if(n-last>=1048576 || n==o.bytes){last=n;message=if(n==o.bytes)"Verifying…" else "Downloading ${n*100/o.bytes}%"}
                                             }
                                         }
+                                        store.record(result);review=result;message="";revision++
                                     }
-                                    store.record(r)
-                                    review=r
-                                    message=""
-                                    revision++
+                                }){Text("Download & verify")}
+                                Row {
+                                    if(o.origin.isNotBlank())TextButton(onClick={
+                                        runCatching {context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(o.origin)))}.onFailure {message="No browser available"}
+                                    }){Text("Source")}
+                                    if(o.revision.isNotEmpty())TextButton(enabled=!busy,onClick={store.skip(o);revision++}){Text(if(skipped)"Restore" else "Skip")}
+                                    if(expanded && !skipped)TextButton(enabled=!busy,onClick={manual=o;filePicker.launch(arrayOf("*/*"))}){Text("Import APK")}
                                 }
-                            }) { Text("Download & verify") }
-                            Row {
-                                if(o.origin.isNotBlank())TextButton(onClick={
-                                    runCatching {context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(o.origin)))}
-                                        .onFailure {message="No browser available"}
-                                }){Text("Source")}
-                                TextButton(enabled=!busy,onClick={store.toggle("pin:${o.pkg}");revision++}){Text(if(pinned)"Unpin" else "Pin")}
-                                if(o.revision.isNotEmpty())TextButton(enabled=!busy,onClick={store.toggle("skip:${o.key}");revision++}){Text(if(skipped)"Restore" else "Skip")}
+                                if(expanded)Choices(listOf("Confirm / prefer","Only this edition","Prefer publisher","Only this provider","Ignore this match"),"Choose","Match"){
+                                    update(pkg,when(it){
+                                        "Only this edition"->rule.copy(exclusive=o.choice,favourite=o.choice)
+                                        "Prefer publisher"->rule.copy(order=listOf(o.provider)+(allowed-o.provider))
+                                        "Only this provider"->rule.copy(deny=rule.deny+(providers-o.provider))
+                                        "Ignore this match"->rule.copy(ignore=rule.ignore+o.choice)
+                                        else->rule.copy(favourite=o.choice)
+                                    })
+                                }
                             }
                         }
                     }
@@ -199,6 +281,7 @@ class TrackedActivity: ComponentActivity() {
     var listing by remember {mutableStateOf(false)}
     var pkg by remember {mutableStateOf("")}
     var links by remember {mutableStateOf(store.followed())}
+    var correcting by remember {mutableStateOf<Follow?>(null)}
     var server by remember {mutableStateOf(store.server)}
     var connected by remember {mutableStateOf(store.server.isNotBlank())}
     var publicKey by remember {mutableStateOf("")}
@@ -253,12 +336,15 @@ class TrackedActivity: ComponentActivity() {
             if(store.installed(pkg)==null)changed("Select an installed application.")
             else if(runCatching {Asset.parse(url)}.isFailure)changed("Use a github.com release download link ending in .apk")
             else {
-                store.follow(links+Follow(pkg,Asset.parse(url).subscription))
+                store.follow(links.filter {it!=correcting}+Follow(pkg,Asset.parse(url).subscription))
+                correcting=null
                 links=store.followed();url="";pkg="";changed("Tracking saved. Tap Check.")
             }
-        }){Text("Track asset")}
+        }){Text(if(correcting==null)"Track asset" else "Replace mapping")}
+        if(correcting!=null)TextButton(onClick={correcting=null;url="";pkg=""}){Text("Cancel correction")}
         links.forEach { sub ->
             Text(sub.pkg+"\n"+sub.url,style=MaterialTheme.typography.bodySmall)
+            TextButton(enabled=!busy,onClick={correcting=sub;url=sub.url;pkg="";changed("Choose the correct package above and replace the mapping.")}){Text("Correct match")}
             TextButton(enabled=!busy,onClick={store.follow(links-sub);links=store.followed();changed("Stopped tracking that asset")}) {Text("Remove")}
         }
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
@@ -268,7 +354,7 @@ class TrackedActivity: ComponentActivity() {
         Text("Also enable scheduled checks in APKUpdater settings. Files stay on the server until you request them.")
         HorizontalDivider()
         Text("Private repository",style=MaterialTheme.typography.headlineSmall)
-        Text("Use the pairing code from your trusted server. The phone keeps its own private key.")
+        Text("When paired, Check sends managed package versions, public signing fingerprints, source choices, tracked GitHub links and review history to your server. The phone keeps its own private key.")
         OutlinedTextField(server,{server=it},label={Text("Server pairing code")},modifier=Modifier.fillMaxWidth(),maxLines=3)
         Button(enabled=!busy,onClick={
             scope.launch {
@@ -288,6 +374,6 @@ class TrackedActivity: ComponentActivity() {
         if(connected)TextButton(enabled=!busy,onClick={
             store.forgetServer();server="";publicKey="";connected=false;changed("Local pairing removed. Revoke the key on your server.")
         }){Text("Forget server and local key")}
-        Text("Tracked packages are excluded from ordinary installs and Update all. Review each file here. Pinning affects the entire package.")
+        Text("Tracked packages default to private and asset sources. A standard or selected policy can opt back into stores. Pausing applies to the whole package.")
     }
 }

@@ -1,5 +1,7 @@
 package com.apkupdater.application
 
+import com.apkupdater.tracked.Policies
+
 import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -17,6 +19,7 @@ class App : Application(), ImageLoaderFactory, KoinComponent {
 
 	override fun onCreate() {
 		super.onCreate()
+		Policies.init(this)
 
 		CrashHandler.install(this)
 		AppJournal.init(this)

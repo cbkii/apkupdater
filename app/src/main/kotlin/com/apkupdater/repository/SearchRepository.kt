@@ -1,5 +1,7 @@
 package com.apkupdater.repository
 
+import com.apkupdater.tracked.Policies
+
 import android.util.Log
 import com.apkupdater.data.github.GitProvider
 import com.apkupdater.data.github.parseRepoQuery
@@ -72,6 +74,7 @@ class SearchRepository(
             if (all || prefs.useAppGallery.get()) sources.add(AppGallerySource.name to appGalleryRepository.search(text))
         }
 
+        sources.removeAll { !Policies.allowQuery(text,it.first) }
         if (sources.isNotEmpty()) {
             sources.map { it.second }.combine { updates ->
                 val result = updates.filter { it.isSuccess }.mapNotNull { it.getOrNull() }
@@ -90,7 +93,7 @@ class SearchRepository(
                     .toSet()
                 // A direct lookup is an exact answer by definition, and the query — a URL —
                 // would match no app name, so ranking would throw it away.
-                val found = result.flatten().let { if (repoQuery.isEmpty()) it.rankByRelevance(text, storeTop) else it }
+                val found = result.flatten().filter(Policies::permits).let { if (repoQuery.isEmpty()) it.rankByRelevance(text, storeTop) else it }
                 // Deduplicate before the UI ever sees the list. AppUpdate.id is a hash of
                 // source+package+versionCode+version, so one source listing the same build twice
                 // (ApkMirror rows per architecture, Aptoide variants) produces two items sharing

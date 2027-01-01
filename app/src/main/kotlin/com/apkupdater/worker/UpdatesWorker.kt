@@ -1,5 +1,7 @@
 package com.apkupdater.worker
 
+import com.apkupdater.tracked.Policies
+
 import android.content.Context
 import com.apkupdater.tracked.code
 import androidx.work.CoroutineWorker
@@ -61,29 +63,35 @@ class UpdatesWorker(
         // notification saying "5 updates" opened a list of 3 — and a version skipped for good kept
         // the notification coming back after every scheduled check.
         val tracked = com.apkupdater.tracked.Tracked(applicationContext)
-        val protected = tracked.protectedPackages()
         val skipped = prefs.ignoredVersions.get().toHashSet()
         var last: List<AppUpdate> = emptyList()
         updatesRepository.updates().collect { found ->
             last = found
-            // Installed apps only: a watched app's new version is not an update of anything here.
-            val count = found.count { it.packageName !in protected && it.id !in skipped && !it.watched }
-            if (count > 0) {
-                notification.showUpdateNotification(count)
-            }
         }
+        val ordinary = last.filter { Policies.permits(it) && it.id !in skipped && !it.watched }
+        val state=applicationContext.getSharedPreferences("update-notices",0)
+        val revisions=ordinary.map { it.id.toString() }.toSet()
+        if (revisions.isNotEmpty() && revisions!=state.getStringSet("ordinary",emptySet())) {
+            notification.showUpdateNotification(ordinary.size)
+        }
+        state.edit().putStringSet("ordinary",revisions).apply()
         // Once, from the complete answer — the flow emits after every source, and the names would
         // otherwise be re-posted nine times as the list grows.
         if (prefs.notifyWatched.get()) {
-            notification.showWatchedNotification(last.filter { it.watched }.map { it.name }.distinct())
+            notification.showWatchedNotification(last.filter { it.watched && Policies.permits(it) }.map { it.name }.distinct())
         }
         if (tracked.scheduled) {
             try {
                 val before = tracked.cache()?.items.orEmpty().filter { it.issue.isEmpty() }.map { it.key }.toSet()
-                val count = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { tracked.refresh() }
-                    .items.count { it.issue.isEmpty() && it.key !in before && tracked.last(it).isBlank() &&
+                val fresh = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { tracked.refresh() }
+                    .items.filter { Policies.rank(it)!=Int.MAX_VALUE && !it.verification.endsWith(" review") && it.issue.isEmpty() && it.key !in before && tracked.last(it).isBlank() &&
                         (it.code == 0L || it.code >= (tracked.installed(it.pkg)?.code() ?: Long.MAX_VALUE)) && !tracked.skipped(it) && !tracked.pinned(it.pkg) }
-                if (count > 0) notification.showTrackedNotification(count)
+                val already=state.getStringSet("tracked",emptySet()).orEmpty()
+                val newApps=fresh.filter { it.key !in already }.map {it.pkg}.distinct()
+                if (newApps.isNotEmpty()) {
+                    notification.showTrackedNotification(newApps.size)
+                    state.edit().putStringSet("tracked",(fresh.map {it.key}+already).distinct().take(300).toSet()).apply()
+                }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
               catch (_: Exception) { /* Private feed failures must not affect regular checks. */ }
         }

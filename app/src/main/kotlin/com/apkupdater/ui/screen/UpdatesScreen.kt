@@ -103,6 +103,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.apkupdater.tracked.Policies
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.apkupdater.R
 import kotlinx.coroutines.delay
@@ -205,6 +206,7 @@ fun UpdatesScreen(
 	}
 	val showSkipped = viewModel.showSkipped.collectAsStateWithLifecycle().value
 	val showWatched = viewModel.showWatched.collectAsStateWithLifecycle().value
+	Policies.epoch.collectAsStateWithLifecycle().value
 	val state = viewModel.state().collectAsStateWithLifecycle().value
 	val watched = viewModel.watched.collectAsStateWithLifecycle().value
 	val installedSide: @Composable ColumnScope.() -> Unit = {
@@ -217,9 +219,9 @@ fun UpdatesScreen(
 		}.onSuccess {
 			// Installed apps only (build 193): the watched ones have the other side of the switch.
 			UpdatesScreenSuccess(
-				viewModel, it.updates.filter { u -> !u.watched }, onRefresh, firstItemFocus, isTv, notificationPermission,
+				viewModel, it.updates.filter { u -> !u.watched && Policies.permits(u) }, onRefresh, firstItemFocus, isTv, notificationPermission,
 				only = it.only, onCheck = onCheck, refreshFocus = refreshFocus,
-				skipped = if (showSkipped) it.skipped.filter { u -> !u.watched } else emptyList()
+				skipped = if (showSkipped) it.skipped.filter { u -> !u.watched && Policies.permits(u) } else emptyList()
 			)
 		}
 	}
@@ -227,7 +229,7 @@ fun UpdatesScreen(
 		// The watched side has no Idle or Error of its own: it always has its rows to show, the
 		// apps followed, whether or not a check has been run.
 		if (state is UpdatesUiState.Loading) UpdatesScreenLoading()
-		else WatchedScreen(viewModel, state.updates().filter { it.watched }, onRefresh, isTv, notificationPermission, refreshFocus)
+		else WatchedScreen(viewModel, state.updates().filter { it.watched && Policies.permits(it) }, onRefresh, isTv, notificationPermission, refreshFocus)
 	}
 	// Swiped between on a phone (build 196, asked for by Dmitry). Not on a TV: there is no finger,
 	// and a pager between the switch and the cards would be one more thing for the D-pad to fight.
@@ -276,7 +278,8 @@ private fun ColumnScope.SwipeableSides(
 @Composable
 fun WatchedSwitch(viewModel: UpdatesViewModel) {
 	val watched = viewModel.watched.collectAsStateWithLifecycle().value
-	val cards = viewModel.state().collectAsStateWithLifecycle().value.updates()
+	Policies.epoch.collectAsStateWithLifecycle().value
+	val cards = viewModel.state().collectAsStateWithLifecycle().value.updates().filter(Policies::permits)
 	val showWatched = viewModel.showWatched.collectAsStateWithLifecycle().value
 	val watchedCards = cards.filter { it.watched }
 	if (watched.isEmpty() && watchedCards.isEmpty()) {

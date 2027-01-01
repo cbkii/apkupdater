@@ -74,7 +74,9 @@ object PrivateSSH {
     }
 
     fun <T> request(spec: String, command: String, read: (InputStream)->T): T {
-        require(command == "catalog" || command.matches(Regex("fetch [a-f0-9]{64}")))
+        require(command=="profiles2" || command.matches(Regex("sync2 [A-Za-z0-9_-]{10,48000}")) ||
+            command.matches(Regex("catalog2 [a-f0-9]{64}( [A-Za-z0-9._]{3,220})?")) ||
+            command.matches(Regex("fetch2 [a-f0-9]{64} [a-f0-9]{64}")))
         val (user,host,pin) = parse(spec)
         val client = JSch()
         client.setKnownHosts("$host ssh-rsa $pin\n".byteInputStream())

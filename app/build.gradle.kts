@@ -18,7 +18,7 @@ android {
         applicationId = "com.apkupdater" + System.getenv("BUILD_TAG").orEmpty()
         minSdk = 23
         targetSdk = 35
-        versionCode = 209
+        versionCode = 210
         versionName = if (buildNumber.isEmpty()) "3.15.7" else "0.0.$buildNumber"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -59,7 +59,7 @@ android {
         isDebuggable = false
         signingConfig = null
         applicationIdSuffix = ".tracked"
-        versionNameSuffix = "-tracked.1"
+        versionNameSuffix = "-tracked.2"
         matchingFallbacks += listOf("release")
     }
 
@@ -156,6 +156,7 @@ dependencies {
     implementation("org.jsoup:jsoup:1.18.3")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.mockito:mockito-core:5.14.2")
 
     androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.7.8")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
