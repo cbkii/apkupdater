@@ -31,17 +31,17 @@ import kotlinx.coroutines.*
     TextButton(onClick={changed(emptyList())}) {Text("Use inherited order")}
 }
 
-@Composable fun PolicyEditor(apps:List<Pair<String,String>>,done:(String)->Unit) {
+@Composable fun PolicyEditor(selected:String, apps:List<Pair<String,String>>,done:(String)->Unit) {
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     var book by remember {mutableStateOf(Policies.book)}
     var group by remember {mutableStateOf("")}
     var title by remember {mutableStateOf("")}
-    var members by remember {mutableStateOf(emptySet<String>())}
-    var rule by remember {mutableStateOf(Rule())}
-    var query by remember {mutableStateOf("")}
+    var members by remember {mutableStateOf(setOf(selected).filter { it.isNotBlank() }.toSet())}
+    var rule by remember {mutableStateOf(book.apps[selected] ?: Rule())}
+    var query by remember {mutableStateOf(selected)}
     var page by remember {mutableIntStateOf(0)}
-    var edit by remember {mutableStateOf("")}
+    var edit by remember {mutableStateOf(if(selected.isEmpty()) "" else "apps")}
     var feedback by remember {mutableStateOf("")}
     var incoming by remember {mutableStateOf<Book?>(null)}
     var include by remember {mutableStateOf(emptySet<String>())}
@@ -134,7 +134,10 @@ import kotlinx.coroutines.*
                 TextButton(onClick={priority=!priority}){Text("Priority · "+rule.order.joinToString(" → ").ifEmpty {"inherited"})}
                 if(priority)OrderEditor(rule.order){rule=rule.copy(order=it)}
                 if(rule.favourite.isNotEmpty() || rule.exclusive.isNotEmpty() || rule.ignore.isNotEmpty()){
-                    Text("Preferred ${rule.favourite} · only ${rule.exclusive} · ${rule.ignore.size} ignored")
+                    fun label(value:String)=value.split("|").filter(String::isNotEmpty).joinToString(" · ")
+                    if(rule.favourite.isNotEmpty())Text("Preferred · "+label(rule.favourite))
+                    if(rule.exclusive.isNotEmpty())Text("Only · "+label(rule.exclusive))
+                    if(rule.ignore.isNotEmpty())Text("${rule.ignore.size} ignored")
                     TextButton(onClick={rule=rule.copy(favourite="",exclusive="",ignore=emptySet())}){Text("Clear match decisions")}
                 }
                 OutlinedTextField(query,{query=it;page=0},label={Text("Search installed or enter package")},singleLine=true)
@@ -155,7 +158,7 @@ import kotlinx.coroutines.*
                     }
                 }
                 if(edit=="apps"){
-                    Button(enabled=members.isNotEmpty(),onClick={save(book.copy(apps=book.apps+members.associateWith{rule}))}){Text("Apply to ${members.size} apps")}
+                    Button(enabled=members.isNotEmpty(),onClick={save(book.copy(apps=book.apps+members.associateWith{rule}))}){Text(if(members.size==1)"Apply to this app" else "Apply to ${members.size} apps")}
                     TextButton(onClick={save(book.copy(apps=book.apps-members))}){Text("Remove selected overrides")}
                 }else {
                     val valid=title.isNotBlank() && (title==group || title !in book.groups)

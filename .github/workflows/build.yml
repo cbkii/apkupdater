@@ -17,8 +17,23 @@ jobs:
       with:
         distribution: 'temurin'
         java-version: '17'
-    - name: Test and build unsigned Tracked preview
-      run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assemblePreview
+    - name: Test Android and build unsigned preview
+      run: ./gradlew --no-daemon :app:testDebugUnitTest :app:testPreviewUnitTest :app:assemblePreview
+
+    - name: Test service and build Debian companion
+      run: |
+        python3 -IB backend/test_service.py
+        backend/package.sh
+        dpkg-deb --info backend/*.deb
+        dpkg-deb -x backend/*.deb "$RUNNER_TEMP/package"
+        diff -q backend/service/main.py "$RUNNER_TEMP/package/usr/lib/apkupdater/main.py"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: preview-${{ github.sha }}
+        path: |
+          app/build/outputs/apk/preview/*.apk
+          backend/*.deb
+        if-no-files-found: error
 
   build:
     if: github.ref != 'refs/heads/feature/private-release-sources' && github.head_ref != 'feature/private-release-sources'

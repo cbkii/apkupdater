@@ -138,6 +138,7 @@ fun HomeScreen(
 		// Re-read on every visit, for an order that came in with a config import.
 		LaunchedEffect(Unit) { updatesViewModel.reloadSourceOrder() }
 		// Collected here and handed down, so that moving a source redraws the tiles at once.
+		com.apkupdater.tracked.Policies.epoch.collectAsStateWithLifecycle().value
 		val sourceOrder = updatesViewModel.sourceOrder.collectAsStateWithLifecycle().value
 		val sources = updatesViewModel.enabledSources(sourceOrder)
 		// Back leaves the order editor before it leaves the app — while the editor is really on
@@ -188,7 +189,7 @@ fun HomeTopBar(
 			Icon(Icons.Filled.Home, null)
 		}
 	},
-	actions = { com.apkupdater.tracked.TrackedButton(); HomeMoreAction(updatesViewModel, searchActive, onOpenSourcesSettings) }
+	actions = { HomeMoreAction(updatesViewModel, searchActive, onOpenSourcesSettings) }
 )
 
 /**

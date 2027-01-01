@@ -260,6 +260,18 @@ class UpdatesViewModel(
 
 	init {
 		subscribeToInstallStatus { state.value.updates() }
+        // App detail checks, changes and skips share the main list, even offline.
+        viewModelScope.launch(Dispatchers.IO) {
+            Policies.epoch.collect {
+                if (!isChecking.value) {
+                    val local = runCatching { updatesRepository.localReviews() }.getOrNull() ?: return@collect
+                    if (!isChecking.value && (local.isNotEmpty() || state.value is UpdatesUiState.Success)) {
+                        val current = state.value.updates() + state.value.skipped()
+                        setSuccess(current.filter { it.reviewOffer==null && Policies.permits(it) } + local,keepLabel=true)
+                    }
+                }
+            }
+        }
 		subscribeToInstallProgress { progress ->
 			state.update { it.withUpdates(it.mutableUpdates().setProgress(progress)) }
 		}
@@ -713,7 +725,7 @@ class UpdatesViewModel(
 
 	/** Shared with the screen, which shows "Update all" only when there is something for it. */
 	fun isBatchInstallable(update: AppUpdate) =
-        Policies.permits(update) && (
+        update.reviewOffer == null && Policies.permits(update) && (
 		update.source != com.apkupdater.data.ui.ApkMirrorSource ||
 			// Not an app APKMirror just refused: Update on it opens the browser, and "Update all"
 			// opening a browser tab in the middle of a batch is what this filter exists to prevent.
@@ -738,7 +750,7 @@ class UpdatesViewModel(
 	)
 
 	/** The badge counts what still needs doing: a card already installed is done. */
-	private fun List<AppUpdate>.badgeCount() = count { Policies.permits(it) && !it.isInstalled && !it.watched }.toString()
+	private fun List<AppUpdate>.badgeCount() = filter { Policies.permits(it) && !it.isInstalled && !it.watched }.distinctBy { it.packageName }.size.toString()
 
 	/**
 	 * Publishes the result of a check.

@@ -1,6 +1,8 @@
 package com.apkupdater.repository
 
 import com.apkupdater.tracked.Policies
+import com.apkupdater.tracked.updatesFor
+import com.apkupdater.data.ui.Q8BSource
 
 import android.util.Log
 import com.apkupdater.data.ui.ApkMirrorSource
@@ -20,6 +22,8 @@ import com.apkupdater.util.AppJournal
 import com.apkupdater.util.WatchList
 import com.apkupdater.util.isVersionDowngrade
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import com.apkupdater.tracked.cards
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.merge
@@ -49,7 +53,7 @@ class UpdatesRepository(
     /** Every source, in the order a check has always started them. */
     private val allSources = listOf(
         ApkMirrorSource, GitHubSource, FdroidSource, IzzySource, AptoideSource,
-        ApkPureSource, GitLabSource, PlaySource, RuStoreSource, AppGallerySource
+        ApkPureSource, GitLabSource, PlaySource, RuStoreSource, AppGallerySource, Q8BSource
     )
 
     private fun isEnabled(source: Source) = when (source) {
@@ -63,6 +67,7 @@ class UpdatesRepository(
         PlaySource -> prefs.usePlay.get()
         RuStoreSource -> prefs.useRuStore.get()
         AppGallerySource -> prefs.useAppGallery.get()
+        Q8BSource -> appsRepository.releases.enabled
         else -> false
     }
 
@@ -75,6 +80,14 @@ class UpdatesRepository(
     /** Every source, switched on or not, in the default order. */
     fun allSources(): List<Source> = allSources
 
+    suspend fun localReviews(): List<AppUpdate> {
+        val releases=appsRepository.releases
+        if (!releases.enabled) return emptyList()
+        val snapshot=releases.cache() ?: return emptyList()
+        val apps=appsRepository.getApps().first().getOrThrow().filterNot { it.ignored }
+        return releases.cards(apps,snapshot)
+    }
+
     /**
      * @param only check this one source and no other. Null checks every enabled source. A
      * source switched off in Settings stays off even when named here: it is off for a reason,
@@ -85,7 +98,8 @@ class UpdatesRepository(
         onSourceError: ((List<String>, Int) -> Unit)? = null,
         onSourceComplete: ((Int, Int, List<String>) -> Unit)? = null,
         onSourceAnswered: ((Source) -> Unit)? = null,
-        only: Source? = null
+        only: Source? = null,
+        scheduled: Boolean = false
     ) = flow<List<AppUpdate>> {
         fun include(source: Source) = isEnabled(source) && (only == null || only == source)
         appsRepository.getApps().collect { result ->
@@ -111,6 +125,16 @@ class UpdatesRepository(
                 if (include(RuStoreSource)) { sourceNames.add("RuStore"); sourceObjs.add(RuStoreSource); sourceFlows.add(ruStoreRepository.updates(eligible(RuStoreSource))) }
                 if (include(AppGallerySource)) { sourceNames.add("AppGallery"); sourceObjs.add(AppGallerySource); sourceFlows.add(appGalleryRepository.updates(eligible(AppGallerySource))) }
 
+                if (include(Q8BSource) && (!scheduled || appsRepository.releases.scheduled)) {
+                    sourceNames.add(Q8BSource.name)
+                    sourceObjs.add(Q8BSource)
+                    sourceFlows.add(flow {
+                        val cards = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+                            appsRepository.releases.updatesFor(filtered)
+                        }
+                        emit(cards)
+                    })
+                }
                 val totalSources = sourceFlows.size
                 if (totalSources > 0) {
                     val failed = java.util.Collections.synchronizedList(mutableListOf<String>())
@@ -120,7 +144,7 @@ class UpdatesRepository(
                     onSourceComplete?.invoke(0, totalSources, remaining.toList())
                     val wrappedSources = sourceFlows.mapIndexed { index, source ->
                         flow {
-                            val result = withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                            val result = withTimeoutOrNull(if(sourceObjs[index]==Q8BSource) 270_000L else SOURCE_TIMEOUT_MS) {
                                 val items = mutableListOf<AppUpdate>()
                                 source.collect { items.addAll(it) }
                                 items
@@ -132,7 +156,7 @@ class UpdatesRepository(
                                 onSourceAnswered?.invoke(sourceObjs[index])
                                 emit(result)
                             } else {
-                                AppJournal.add("Check", "${sourceNames[index]} timed out after ${SOURCE_TIMEOUT_MS / 1000}s")
+                                AppJournal.add("Check", "${sourceNames[index]} timed out during refresh")
                                 failed += sourceObjs[index].name
                                 emit(emptyList())
                             }
@@ -179,7 +203,7 @@ class UpdatesRepository(
                         // can choose where to install from (e.g. avoid ApkMirror in
                         // favor of GitHub/F-Droid for direct install).
                         emit(found.filter(Policies::permits)
-                            .filter { !isVersionDowngrade(it.oldVersion, it.version) }
+                            .filter { it.reviewOffer != null || !isVersionDowngrade(it.oldVersion, it.version) }
                             .mapNotNull { update ->
                                 val seen = watched[update.packageName] ?: return@mapNotNull update
                                 // The version already seen, from a source that compares by name

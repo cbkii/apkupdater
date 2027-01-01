@@ -526,7 +526,8 @@ fun TvInstalledItem(
 				installer = app.installedFrom.ifEmpty { installerLabel(app.installer) }
 			)
 		}
-		FindUpdatesButton(app, onFindUpdates)
+		com.apkupdater.tracked.SourcesAction(app.packageName)
+        FindUpdatesButton(app, onFindUpdates)
 		IgnoreAppButton(app, onIgnore, Modifier.padding(end = 4.dp))
 	}
 }
@@ -757,7 +758,8 @@ fun TvUpdateItem(
 	// A skipped version, shown because the user asked to see them (⋮ → "Show skipped"). Dimmed
 	// like an ignored app on the Apps tab, and with one button, Unskip: downloading or installing
 	// a version you said to skip is one tap away once it is back among the others.
-	skipped: Boolean = false
+	skipped: Boolean = false,
+    alternatives: (@Composable ()->Unit)? = null
 ) = TvFocusCard(modifier) {
 	// A watched app's card (build 193) says Seen where an update says Skip, and Install where it
 	// says Update: the app is not on the device.
@@ -826,7 +828,8 @@ fun TvUpdateItem(
 				trailing = headerTrailing
 			)
 		}
-		if (showFull) CardDetails(app.whatsNew, app.packageName, app.versionCode, app.oldVersionCode, app.arch)
+		alternatives?.invoke()
+        if (showFull) CardDetails(app.whatsNew, app.packageName, app.versionCode, app.oldVersionCode, app.arch)
 		// Takes up whatever height the card was given beyond its content — which happens only
 		// when a neighbour in the same row is taller (TvEqualRows) — so the action row sits at
 		// the bottom and lines up with the neighbour's. Zero in portrait, where a row is one card.
@@ -852,12 +855,16 @@ fun TvUpdateItem(
 				} else {
 					TvHideButton { onHide(app.id) }
 				}
-				TvDownloadButton(app, onDownload)
-				TvInstallButton(
+				if (app.reviewOffer != null) {
+                    com.apkupdater.tracked.SourcesAction(app.packageName, review=true)
+                } else {
+                TvDownloadButton(app, onDownload)
+                TvInstallButton(
 					app, onInstall, onOpen, onCancel,
 					modifier = if (firstItemFocus != null) Modifier.focusRequester(firstItemFocus) else Modifier,
 					notInstalled = watched
-				)
+                )
+                }
 			}
 		}
 	}

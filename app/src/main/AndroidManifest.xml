@@ -42,8 +42,6 @@
             </intent-filter>
         </activity>
         <activity
-            android:name=".tracked.TrackedActivity" android:exported="false" />
-        <activity
             android:name=".ui.activity.OpenInstalledActivity"
             android:exported="false"
             android:excludeFromRecents="true"

@@ -34,6 +34,7 @@ data class AppUpdate(
 	 * tab's Watched side only, and never counted by the badge or taken by "Update all".
 	 */
 	val watched: Boolean = false,
+	val reviewOffer: com.apkupdater.tracked.Offer? = null,
 	val id: Int = "${source.name}.$packageName.$versionCode.$version".hashCode()
 ) {
 	/**

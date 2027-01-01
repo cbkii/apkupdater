@@ -92,7 +92,8 @@ fun Tracked.verify(o:Offer,file:File,hash:String):Review {
     val cert=MessageDigest.getInstance("SHA-256").digest(result.signerCertificates.single().encoded).hex()
     val rotated=cert!=current.signer()
     val lineage=result.signingCertificateLineage?.certificatesInLineage.orEmpty()
-    if(rotated && !lineage.any { MessageDigest.getInstance("SHA-256").digest(it.encoded).hex()==current.signer() })
+    val chain=lineage.map { MessageDigest.getInstance("SHA-256").digest(it.encoded).hex() }
+    if(rotated && (chain.indexOf(current.signer()) !in 0 until chain.indexOf(cert)))
         return hold("Different signer with no verified rotation. Android cannot update this package in place. Keep the installed edition.")
     if(cert!=next.signer() || (o.remote && cert!=o.cert))return hold("Signer evidence differs")
     if(o.remote && (o.code!=next.code() || o.version!=next.versionName))return hold("Catalogue changed")
@@ -176,7 +177,7 @@ private fun Tracked.bundleReview(o:Offer,file:File,hash:String,current:PackageIn
 }
 
 fun Tracked.importFile(base:Offer,uri:Uri):Review {
-    require(Policies.rank(base)!=Int.MAX_VALUE && !pinned(base.pkg))
+    require(enabled && Policies.rank(base)!=Int.MAX_VALUE && !pinned(base.pkg))
     val folder=File(app.cacheDir,"reviewed").apply {mkdirs()}
     var file=File.createTempFile("manual-",".apk",folder)
     try {
@@ -202,7 +203,7 @@ fun Tracked.importFile(base:Offer,uri:Uri):Review {
 @Suppress("DEPRECATION")
 fun Tracked.installer(review:Review,via:String):Intent {
     val o=review.offer
-    check(review.allowed && !skipped(o) && !pinned(o.pkg) && Policies.rank(o)!=Int.MAX_VALUE)
+    check(enabled && review.allowed && !skipped(o) && !pinned(o.pkg) && Policies.rank(o)!=Int.MAX_VALUE)
     check(o.local || cache()?.items?.any { it.key==o.key && it.issue.isEmpty() && it.bytes==o.bytes && it.cert==o.cert }==true)
     check(fileHash(review.file)==review.sha && verify(o,review.file,review.sha)==review)
     val uri=FileProvider.getUriForFile(app, app.packageName+".files",review.file)
@@ -214,7 +215,7 @@ fun Tracked.installer(review:Review,via:String):Intent {
         "Android system" -> matches.first { !review.bundle && it.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM!=0 && it.packageName.endsWith("packageinstaller") }
         else -> error("Pick installer")
     }
-    check(Policies.rank(o)!=Int.MAX_VALUE)
+    check(enabled && !skipped(o) && Policies.rank(o)!=Int.MAX_VALUE)
     val key="pending:${o.pkg}"
     check(app.getSharedPreferences("tracked",0).edit().putString(key,review.sha)
         .putLong("$key:since",requireNotNull(installed(o.pkg)).lastUpdateTime)

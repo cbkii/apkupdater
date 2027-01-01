@@ -132,7 +132,8 @@ class SettingsViewModel(
 	fun setUseGitHub(b: Boolean) = prefs.useGitHub.put(b)
 	fun getGitHubToken() = prefs.githubToken.get()
 	fun setGitHubToken(token: String) = prefs.githubToken.put(token.trim())
-	fun getUseGitLab() = prefs.useGitLab.get()
+	val releases get() = appsRepository.releases
+    fun getUseGitLab() = prefs.useGitLab.get()
 	fun setUseGitLab(b: Boolean) = prefs.useGitLab.put(b)
 	fun getUseAptoide() = prefs.useAptoide.get()
 	fun setUseAptoide(b: Boolean) = prefs.useAptoide.put(b)
@@ -344,8 +345,8 @@ class SettingsViewModel(
 		prefs.useAptoide, prefs.useApkPure, prefs.usePlay, prefs.useRuStore, prefs.useAppGallery
 	)
 
-	fun getEnabledSourceCount() = sourcePrefs.count { it.get() }
-	fun getSourceCount() = sourcePrefs.size
+	fun getEnabledSourceCount() = sourcePrefs.count { it.get() } + if (appsRepository.releases.enabled) 1 else 0
+	fun getSourceCount() = sourcePrefs.size + 1
 
 	fun setSettings() {
 		state.value = SettingsUiState.Settings

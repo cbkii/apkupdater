@@ -82,10 +82,13 @@ fun AppsScreenSuccess(
 	val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
 	// Memoised: the list can be several hundred apps and recomposes on every keystroke.
 	// Sorting last, and after filtering, so it runs over the short list rather than all of them.
-	val apps = remember(state.apps, query, onlyIgnored, sortOrder) {
+	val category by viewModel.tracking.collectAsStateWithLifecycle()
+    val revision by com.apkupdater.tracked.Policies.epoch.collectAsStateWithLifecycle()
+    val matches = remember(category,revision){viewModel.matching(category)}
+    val apps = remember(state.apps, query, onlyIgnored, sortOrder, matches) {
 		val text = query.trim()
 		state.apps
-			.filter { !onlyIgnored || it.ignored }
+			.filter { (!onlyIgnored || it.ignored) && matches(it.packageName) }
 			.filter { text.isEmpty() || it.name.contains(text, true) || it.packageName.contains(text, true) }
 			.orderedBy(AppsSort.from(sortOrder))
 	}
@@ -138,6 +141,12 @@ fun AppsFilterBar(
 			AppFilterChip(!excludeAppStore, stringResource(R.string.filter_store)) { viewModel.onAppStoreClick() }
 			AppFilterChip(!excludeDisabled, stringResource(R.string.filter_disabled)) { viewModel.onDisabledClick() }
 			AppFilterChip(onlyIgnored, stringResource(R.string.filter_only_ignored)) { viewModel.onOnlyIgnoredClick() }
+            val selected by viewModel.tracking.collectAsStateWithLifecycle()
+            listOf("Tracked","Restricted","Paused","Unmatched").forEach { category ->
+                AppFilterChip(selected==category,category) {
+                    viewModel.tracking.value=if(selected==category) "" else category
+                }
+            }
 		}
 		TvTextField(
 			value = query,

@@ -45,6 +45,7 @@ internal class AppIdentity(private val pub: RSAPublicKey, private val key: Priva
 }
 
 object PrivateSSH {
+    class Busy : java.io.IOException("Source check already in progress")
     private const val ALIAS = "tracked-v1"
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     @Synchronized private fun identity(create: Boolean): AppIdentity {
@@ -98,13 +99,14 @@ object PrivateSSH {
                 channel.setCommand(command)
                 val input = channel.inputStream
                 channel.connect(12000)
-                val result = input.use(read)
+                val result = runCatching { input.use(read) }
                 for (i in 0..99) {
                     if (channel.isClosed) break
                     Thread.sleep(20)
                 }
-                check(channel.exitStatus==0) { "Repository busy or unavailable" }
-                return result
+                if (channel.exitStatus==73) throw Busy()
+                check(channel.exitStatus==0) { "Repository unavailable" }
+                return result.getOrThrow()
             } finally { channel.disconnect() }
         } finally { session.disconnect() }
     }

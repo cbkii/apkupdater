@@ -308,6 +308,20 @@ fun Settings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = Padding
 
 @Composable
 fun SourcesSettings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = PaddingValues(bottom = 8.dp)) {
+    item {
+        var visible by remember { mutableStateOf(false) }
+        SettingsGroup {
+            row("enabled"){
+                val store=viewModel.releases
+                SwitchSetting({store.enabled},{store.enabled=it},"Q8B",R.drawable.ic_q8b)
+            }
+
+            row("private") {
+                SettingsCategory("Pairing and GitHub assets","Connection, subscriptions and matching",R.drawable.ic_q8b){ visible=true }
+            }
+        }
+        if(visible) com.apkupdater.tracked.SourceSheet(panel=com.apkupdater.tracked.Panel.SOURCES){ visible=false }
+    }
 	item {
 		// Every sub-screen puts the D-pad on its first row as it opens. Until build 179 only the
 		// front page did, so on a TV focus stayed on the bottom bar and DOWN did nothing.
@@ -453,6 +467,16 @@ fun SourcesSettings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = 
 
 @Composable
 fun UpdatesSettings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = PaddingValues(bottom = 8.dp)) {
+    item {
+        var visible by remember { mutableStateOf(false) }
+        SettingsGroup {
+
+            row("private") {
+                SettingsCategory("Q8B checks","Include private sources in scheduled checks",R.drawable.ic_appstore){ visible=true }
+            }
+        }
+        if(visible) com.apkupdater.tracked.SourceSheet(panel=com.apkupdater.tracked.Panel.SCHEDULE){ visible=false }
+    }
 	item {
 		val firstRowFocus = remember { FocusRequester() }
 		RequestInitialTvFocus(firstRowFocus)
@@ -559,6 +583,16 @@ fun UpdatesSettings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = 
 
 @Composable
 fun InstallSettings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = PaddingValues(vertical = 6.dp)) {
+    item {
+        var visible by remember { mutableStateOf(false) }
+        SettingsGroup {
+
+            row("private") {
+                SettingsCategory("Verified APK installer","App Manager, Android or ask each time",R.drawable.ic_appstore){ visible=true }
+            }
+        }
+        if(visible) com.apkupdater.tracked.SourceSheet(panel=com.apkupdater.tracked.Panel.INSTALL){ visible=false }
+    }
 	item {
 		val firstRowFocus = remember { FocusRequester() }
 		RequestInitialTvFocus(firstRowFocus)
@@ -920,6 +954,16 @@ private fun AccentColorDialog(
 
 @Composable
 fun ToolsSettings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = PaddingValues(vertical = 6.dp)) {
+    item {
+        var visible by remember { mutableStateOf(false) }
+        SettingsGroup {
+
+            row("private") {
+                SettingsCategory("Source policies","Groups, bulk editing, priorities, import and recovery",R.drawable.ic_rules){ visible=true }
+            }
+        }
+        if(visible) com.apkupdater.tracked.SourceSheet(panel=com.apkupdater.tracked.Panel.RULES){ visible=false }
+    }
 	item {
 		val context = LocalContext.current
 		val firstRowFocus = remember { FocusRequester() }

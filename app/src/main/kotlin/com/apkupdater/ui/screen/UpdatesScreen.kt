@@ -66,6 +66,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
@@ -104,6 +105,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.apkupdater.tracked.Policies
+import com.apkupdater.tracked.provider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.apkupdater.R
 import kotlinx.coroutines.delay
@@ -441,7 +443,7 @@ fun UpdatesTopBar(
 	title = { Text(stringResource(R.string.tab_updates), maxLines = 1, overflow = TextOverflow.Ellipsis) },
 	colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.statusBarColor()),
 	actions = {
-		com.apkupdater.tracked.TrackedButton()
+
 		// Recount on entering the tab. The figure used to be refreshed only by an update
 		// check, so downloads started from Search left it stale at zero — the chip stayed
 		// hidden while there really were tens of megabytes sitting in the cache.
@@ -897,7 +899,15 @@ fun ColumnScope.UpdatesScreenSuccess(
 		Box(Modifier.weight(1f).fillMaxWidth().pullRefresh(pullState, enabled = pullEnabled)) {
 			// The skipped cards last, so the ones that need doing keep their places at the top.
 			val skippedIds = skipped.mapTo(HashSet()) { it.id }
-			TvEqualRows(updates + skipped, itemKey = { it.id }, contentPadding = gridPadding) { update, cardModifier ->
+			val choices = (updates+skipped).groupBy { it.packageName }
+            val rows = choices.flatMap { (pkg,cards) ->
+                val visible = cards.sortedBy { if (it.isInstalling) -1 else if (it.id in skippedIds) Int.MAX_VALUE
+                    else Policies.sources(pkg).indexOf(it.reviewOffer?.provider ?: it.source.name).let { index -> if(index<0) Int.MAX_VALUE-1 else index } }
+                visible.take(1).map { it to visible }
+            }
+            TvEqualRows(rows, itemKey = { it.first.packageName }, contentPadding = gridPadding) { (primary, options), cardModifier ->
+                    var selected by remember(primary.id) { mutableStateOf(primary.id) }
+                    val update = options.firstOrNull { it.id==selected } ?: primary
 					val isSkipped = update.id in skippedIds
 					TvUpdateItem(
 						update,
@@ -922,7 +932,19 @@ fun ColumnScope.UpdatesScreenSuccess(
 						onOpenAppInfo = { context.openAppInfo(update.packageName) },
 						onUninstall = { context.uninstallApp(update.packageName) },
 						firstItemFocus = if (isTv && update.id == firstId) firstItemFocus else null,
-						skipped = isSkipped
+						alternatives = if (options.size==1) null else { {
+                            var open by remember { mutableStateOf(false) }
+                            Box {
+                                TextButton(onClick={open=true}){Text("Sources (${options.size})")}
+                                DropdownMenu(open,{open=false}) {
+                                    options.forEach { option ->
+                                        DropdownMenuItem(text={Text(option.source.name+" · "+option.version+if(option.id in skippedIds)" · skipped" else "")},
+                                            onClick={selected=option.id;open=false})
+                                    }
+                                }
+                            }
+                        } },
+                        skipped = isSkipped
 					)
 			}
 			if (showFab) {

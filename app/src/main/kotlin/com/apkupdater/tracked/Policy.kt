@@ -118,14 +118,21 @@ object Policies {
         check(pkgs.all {allows(it,"Play")}) { "Play request no longer allowed" }
     }
     fun batchChoice(cards:List<AppUpdate>):AppUpdate? {
-        val allowed=cards.filter(::permits)
+        val allowed=cards.filter(::permits).filter { it.reviewOffer==null }
         val pkg=allowed.firstOrNull()?.packageName ?: return null
         require(allowed.all { it.packageName==pkg })
         val order=book.rules(pkg).asReversed().flatMap {it.order}+book.order
         for(name in order)allowed.firstOrNull {it.source.name==name}?.let {return it}
         return allowed.firstOrNull {it.installedFrom==it.source.name} ?: allowed.first()
     }
-    fun permits(update:AppUpdate)=allows(update.packageName,update.source.name)
+    fun permits(update:AppUpdate):Boolean {
+        if(update.source.name!="Q8B") return update.reviewOffer==null && allows(update.packageName,update.source.name)
+        val offer=update.reviewOffer ?: return false
+        return offer.pkg==update.packageName && rank(offer)!=Int.MAX_VALUE &&
+            prefs.getBoolean("enabled3",true) && !prefs.getBoolean("skip:"+offer.key,false) &&
+            !prefs.getBoolean("skip:${offer.pkg}|${offer.publisher}|${offer.label}|${offer.revision}",false) &&
+            offer.revision !in prefs.getStringSet("skips:"+offer.pkg,emptySet()).orEmpty()
+    }
     fun gate(update:AppUpdate){check(permits(update)){"Source no longer allowed"}}
     fun allowQuery(text:String,source:String):Boolean {
         val q=text.trim()

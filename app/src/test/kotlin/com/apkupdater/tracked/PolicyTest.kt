@@ -148,4 +148,27 @@ class PolicyTest {
         Policies.change(p,Rule("paused"))
         assertNull(Policies.batchChoice(rows))
     }
+
+    @Test fun pairedCardsFollowUnderlyingProviderAndNeverAutoInstall() {
+        val card=mock(AppUpdate::class.java)
+        val offer=Offer(p,"Telegram","Publisher","","digest",100,"")
+        doReturn(offer).`when`(card).reviewOffer
+        doReturn(p).`when`(card).packageName
+        doReturn(Q8BSource).`when`(card).source
+        Policies.protect(setOf(p))
+        assertTrue(Policies.permits(card))
+        assertNull(Policies.batchChoice(listOf(card)))
+        Policies.change(p, Rule("developer"))
+        assertFalse(Policies.permits(card))
+        Policies.load(prefs)
+        assertFalse(Policies.permits(card))
+        assertFalse(Policies.allows(p,"Play"))
+        Policies.change(p,Rule("modified"))
+        assertTrue(Policies.permits(card))
+        storage["enabled3"]=false
+        assertFalse(Policies.permits(card))
+        storage["enabled3"]=true
+        storage["skips:$p"]=setOf("digest")
+        assertFalse(Policies.permits(card))
+    }
 }

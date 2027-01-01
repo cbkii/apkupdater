@@ -5,10 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import android.net.Uri
-import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,41 +24,38 @@ import kotlinx.coroutines.*
 import java.text.DateFormat
 import java.util.Date
 
-class TrackedActivity: ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContent {
-            MaterialTheme(colorScheme=if(isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
-                Surface(Modifier.fillMaxSize()) { TrackedScreen(remember { Tracked(this) }) { finish() } }
-            }
+enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE }
+
+@Composable fun SourceSheet(selected:String="", panel:Panel=Panel.DETAILS, close:()->Unit) {
+    val context=LocalContext.current
+    androidx.compose.ui.window.Dialog(onDismissRequest=close,
+        properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
+        Surface(Modifier.fillMaxSize()) {
+            Details(remember { Tracked(context) },selected,panel,close)
         }
     }
 }
 
-@Composable fun TrackedButton() {
-    val context=LocalContext.current
-    TextButton(onClick={context.startActivity(Intent(context,TrackedActivity::class.java))}){Text("Tracked")}
-}
+@Composable private fun Details(store:Tracked,selected:String,panel:Panel,close:()->Unit) {
 
-@Composable private fun TrackedScreen(store:Tracked, close:()->Unit) {
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
+
+    var config by remember {mutableStateOf(panel==Panel.SOURCES)}
+    var policy by remember {mutableStateOf(panel==Panel.RULES)}
     val prefs=remember {context.getSharedPreferences("tracked",Context.MODE_PRIVATE)}
-    var config by remember { mutableStateOf(store.server.isEmpty() && store.followed().isEmpty()) }
-    var policy by remember {mutableStateOf(false)}
     var snapshot by remember { mutableStateOf(store.cache()) }
     var message by remember { mutableStateOf("") }
     var task by remember { mutableStateOf<Job?>(null) }
     var review by remember { mutableStateOf<Review?>(null) }
-    var filter by remember { mutableStateOf("") }
-    var category by remember {mutableStateOf("All")}
     var revision by remember { mutableIntStateOf(0) }
     var manual by remember {mutableStateOf<Offer?>(null)}
     var installer by remember {mutableStateOf(prefs.getString("installer2","Always ask")!!)}
-    val apps by produceState<List<Pair<String,String>>>(emptyList()) {
-        value=withContext(Dispatchers.IO){
+
+    val apps by produceState<List<Pair<String,String>>>(emptyList(),policy,config) {
+        if(policy || config) value=withContext(Dispatchers.IO) {
             val pm=store.app.packageManager
-            pm.getInstalledApplications(0).map { it.packageName to it.loadLabel(pm).toString() }.sortedBy { it.second.lowercase() }
+            pm.getInstalledApplications(0).map {it.packageName to it.loadLabel(pm).toString()}.sortedBy {it.second.lowercase()}
         }
     }
     val busy=task!=null
@@ -71,6 +65,7 @@ class TrackedActivity: ComponentActivity() {
         val pending=scope.launch(start=CoroutineStart.LAZY) {
             try {block()}
             catch(e:CancellationException){message="Cancelled"}
+            catch(_:PrivateSSH.Busy){message="Q8B is busy. Retry after the current check."}
             catch(_:com.jcraft.jsch.JSchException){message="SSH failed. Check Tailscale and pairing."}
             catch(_:Exception){message="Could not complete verification. Check the package, space and connection."}
             finally {task=null}
@@ -79,7 +74,7 @@ class TrackedActivity: ComponentActivity() {
         pending.start()
     }
     fun refresh(only:String="")=job("Checking permitted sources…") {
-        snapshot=withContext(Dispatchers.IO){store.refresh(only)}
+        snapshot=runInterruptible(Dispatchers.IO){store.refresh(only)}
         message=if(snapshot?.problems.isNullOrEmpty())"Check finished" else "Some checks need attention"
         revision++
     }
@@ -93,8 +88,9 @@ class TrackedActivity: ComponentActivity() {
         when{
             task!=null -> task?.cancel()
             review!=null -> review=null
-            policy -> policy=false
-            config -> config=false
+
+            policy && panel!=Panel.RULES -> policy=false
+            config && panel!=Panel.SOURCES -> config=false
             else -> close()
         }
     }
@@ -127,17 +123,29 @@ class TrackedActivity: ComponentActivity() {
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=12.dp)){
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.SpaceBetween) {
             TextButton(onClick={back()}){Text(if(busy)"Stop" else "Back")}
-            if(review==null && !policy){
-                TextButton(enabled=!busy,onClick={policy=true;message=""}){Text("Policies")}
-                TextButton(enabled=!busy,onClick={config=!config;message=""}){Text(if(config)"List" else "Sources")}
-                Button(enabled=!busy,onClick={config=false;refresh()}){Text("Check")}
+
+            if(panel==Panel.DETAILS && review==null && !policy && !config){
+                TextButton(enabled=!busy,onClick={policy=true;message=""}){Text("Rules")}
+                TextButton(enabled=!busy,onClick={config=true;message=""}){Text("GitHub asset")}
             }
         }
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
         val active=review
-        if(policy){
-            PolicyEditor(apps){policy=false;message=it;snapshot=store.cache();revision++}
+
+        if(panel==Panel.INSTALL){
+            Choices(installerOptions,installer,"Verified files"){installer=it;prefs.edit().putString("installer2",it).apply()}
+            Text("Applies to reviewed APKs. Android confirms each installation.")
+        }else if(panel==Panel.SCHEDULE){
+        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+            var enabled by remember {mutableStateOf(store.scheduled)}
+            Switch(enabled,{store.toggle("schedule");enabled=store.scheduled})
+            Text("Include in scheduled checks", Modifier.padding(start=8.dp))
+        }
+        Text("Also enable scheduled checks in APKUpdater settings. Files stay on the server until you request them.")
+
+        }else if(policy){
+            PolicyEditor(selected,apps){ if(panel==Panel.RULES) close() else {policy=false;message=it;snapshot=store.cache();revision++} }
         }else if(active!=null) {
             var via by remember(active){mutableStateOf(if(active.bundle)"App Manager" else installer)}
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -159,52 +167,32 @@ class TrackedActivity: ComponentActivity() {
                 Spacer(Modifier.height(30.dp))
             }
         }else if(config){
-            Choices(installerOptions,installer,"Tracked installer"){installer=it;prefs.edit().putString("installer2",it).apply()}
-            Sources(store,busy) { snapshot=store.cache();message=it;revision++ }
+
+            Sources(store,busy,selected,apps) {snapshot=store.cache();message=it;revision++}
         }else{
+            val pkg=selected
             val snap=snapshot
-            if(store.conflict)Button(enabled=!busy,onClick={store.keepLocal();refresh()}){Text("Replace server rules with local choices")}
-            Text(snap?.let {"Checked "+DateFormat.getDateTimeInstance().format(Date(it.checked))} ?: "Tap Check to load releases.",style=MaterialTheme.typography.bodySmall)
-            OutlinedTextField(filter,{filter=it},singleLine=true,label={Text("Find an app or publisher")},modifier=Modifier.fillMaxWidth())
-            val names=remember(apps){apps.toMap()}
-            val groups=remember(snap,revision,category,filter,names){
-                val items=snap?.items.orEmpty().groupBy {it.pkg}
-                (items.keys+Policies.managed.intersect(names.keys)+Policies.book.apps.keys.intersect(names.keys)).mapNotNull {pkg->
-                    val rows=items[pkg].orEmpty().filter {it.stage!="empty" && Policies.rank(it)!=Int.MAX_VALUE}
-                    if(!("$pkg ${names[pkg]} "+rows.joinToString {it.publisher+" "+it.label}).contains(filter.trim(),true))return@mapNotNull null
-                    val ordered=rows.sortedWith(compareBy<Offer> {
-                        when {
-                            store.skipped(it)->6
-                            it.issue=="Installed file"->3
-                            it.issue.isNotBlank()->5
-                            it.verification.endsWith(" review") || store.last(it).startsWith("Held")->4
-                            it.code>0 && it.code<(store.installed(pkg)?.code() ?: 0)->4
-                            else->0
-                        }
-                    }.thenBy {Policies.rank(it)}.thenByDescending {it.code})
-                    val available=ordered.any {it.issue.isEmpty() && !store.skipped(it) && !it.verification.endsWith(" review") && !it.hint.startsWith("Lower") && !store.last(it).startsWith("Held")}
-                    val paused=Policies.sources(pkg).isEmpty()
-                    if(when(category){"Ready"->!available || paused;"Needs review"->ordered.none { it.issue.isNotBlank() && it.issue!="Installed file" || it.verification.endsWith(" review") }
-                        "Paused"->!paused;else->false})null else Triple(pkg,ordered,available && !paused)
-                }.sortedWith(compareByDescending<Triple<String,List<Offer>,Boolean>> {it.third}.thenBy {names[it.first]?:it.first})
-            }
-            Choices(listOf("All","Ready","Needs review","Paused"),category,"${groups.size} apps"){category=it}
-            LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=10.dp)){
-                items(snap?.problems.orEmpty()){Text(it,color=MaterialTheme.colorScheme.error)}
-                items(groups,key={it.first}){(pkg,rows,_) ->
+            val pm=store.app.packageManager
+            val name=remember(pkg){runCatching {pm.getApplicationLabel(pm.getApplicationInfo(pkg,0)).toString()}.getOrDefault(pkg)}
+            val rows=remember(snap,revision){store.ranked(snap?.items.orEmpty().filter {it.pkg==pkg})}
+            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                if(!store.enabled)Text("Enable Q8B in Settings → Sources to check for releases.")
+                if(store.conflict)Button(enabled=!busy,onClick={store.keepLocal();refresh()}){Text("Replace server rules with local choices")}
+                snap?.problems?.forEach {Text(it,color=MaterialTheme.colorScheme.error)}
+                snap?.takeIf {it.checked>0}?.let {Text("Last check · "+DateFormat.getDateTimeInstance().format(Date(it.checked)),style=MaterialTheme.typography.bodySmall)}
                     var expanded by remember {mutableStateOf(false)}
                     val pinned=remember(revision){store.pinned(pkg)}
                     val allowed=remember(revision){Policies.sources(pkg)}
                     val rule=Policies.book.apps[pkg]?:Rule()
                     Card(Modifier.fillMaxWidth()){
                         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-                            Text(names[pkg]?:pkg,style=MaterialTheme.typography.titleLarge)
+                            Text(name,style=MaterialTheme.typography.titleLarge)
                             Text(pkg+" • "+(store.installed(pkg)?.versionName?:"Absent"),style=MaterialTheme.typography.bodySmall)
                             Text(if(allowed.isEmpty())"Paused or excluded" else if(rule.favourite.isNotEmpty())"Preferred • "+rule.favourite.substringBeforeLast("|").replace("|"," · ") else "First eligible • "+allowed.first(),color=MaterialTheme.colorScheme.primary)
                             Row {
                                 TextButton(enabled=!busy,onClick={expanded=!expanded}){Text(if(expanded)"Less" else "Details (${rows.size})")}
                                 TextButton(enabled=!busy,onClick={store.toggle("pin:$pkg");revision++}){Text(if(pinned)"Resume" else "Pause")}
-                                TextButton(enabled=!busy && allowed.isNotEmpty(),onClick={refresh(pkg)}){Text("Retry")}
+                                TextButton(enabled=!busy && store.enabled && allowed.isNotEmpty(),onClick={refresh(pkg)}){Text("Refresh")}
                             }
                             if(expanded){
                                 val publicKey by produceState(false,pkg,revision){
@@ -213,14 +201,18 @@ class TrackedActivity: ComponentActivity() {
                                 if(publicKey)Text("Installed with the public Android test key. Check publisher independently.",color=MaterialTheme.colorScheme.error)
                                 Text("Allowed • "+allowed.joinToString(" → "))
                                 Text("Rules • "+Policies.book.rules(pkg).joinToString {it.mode}.ifBlank {"default"})
-                                store.history(pkg).forEach {Text("Confirmed • "+it.take(27),style=MaterialTheme.typography.bodySmall)}
+                                store.history(pkg).forEach {
+                                    val at=it.substringBefore(" ").toLongOrNull()
+                                    val whenText=at?.let { t -> DateFormat.getDateTimeInstance().format(Date(t)) }.orEmpty()
+                                    Text("Confirmed · "+whenText+" · "+it.substringAfter(" ").take(12),style=MaterialTheme.typography.bodySmall)
+                                }
                                 TextButton(enabled=!busy,onClick={store.resetSkipped(pkg);update(pkg,rule.copy(favourite="",exclusive="",ignore=emptySet()))}){Text("Reset match decisions")}
                             }
-                            if(rows.isEmpty())Text(if(snap==null)"Not checked yet" else "No eligible release in this check")
+                            if(rows.isEmpty())Text(if(pkg !in Policies.managed)"Add a GitHub asset or configure a server source for this app." else if(snap==null)"Not checked yet" else "No eligible release in this check")
                             (if(expanded)rows else rows.take(1)).forEach {o->
                                 HorizontalDivider()
                                 val skipped=remember(o,revision){store.skipped(o)}
-                                Text(o.publisher+" • "+o.label,style=MaterialTheme.typography.titleMedium)
+                                Text(listOf(o.publisher,o.label).distinct().joinToString(" · "),style=MaterialTheme.typography.titleMedium)
                                 Text(o.version.ifBlank {"Version unverified"}+" • "+o.date)
                                 Text(when{
                                     skipped->"Skipped"
@@ -233,7 +225,7 @@ class TrackedActivity: ComponentActivity() {
                                     Text(if(Policies.rank(o)<0)"Preferred match" else "Priority ${Policies.rank(o)+1} • compatible offers listed first")
                                     if(o.evidence.isNotBlank())Text(o.evidence)
                                 }
-                                if(o.issue.isEmpty() && !skipped)Button(enabled=!busy,onClick={
+                                if(o.issue.isEmpty() && !skipped)Button(enabled=!busy && store.enabled,onClick={
                                     job("Downloading…"){
                                         var last=0L
                                         val result=withContext(Dispatchers.IO){
@@ -251,7 +243,7 @@ class TrackedActivity: ComponentActivity() {
                                         runCatching {context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(o.origin)))}.onFailure {message="No browser available"}
                                     }){Text("Source")}
                                     if(o.revision.isNotEmpty())TextButton(enabled=!busy,onClick={store.skip(o);revision++}){Text(if(skipped)"Restore" else "Skip")}
-                                    if(expanded && !skipped)TextButton(enabled=!busy,onClick={manual=o;filePicker.launch(arrayOf("*/*"))}){Text("Import APK")}
+                                    if(expanded && !skipped)TextButton(enabled=!busy && store.enabled,onClick={manual=o;filePicker.launch(arrayOf("*/*"))}){Text("Import APK")}
                                 }
                                 if(expanded)Choices(listOf("Confirm / prefer","Only this edition","Prefer publisher","Only this provider","Ignore this match"),"Choose","Match"){
                                     update(pkg,when(it){
@@ -265,35 +257,66 @@ class TrackedActivity: ComponentActivity() {
                             }
                         }
                     }
-                }
             }
         }
     }
 }
 
-@Composable private fun Sources(store:Tracked,busy:Boolean,changed:(String)->Unit) {
-    var scheduled by remember {mutableStateOf(store.scheduled)}
+@Composable private fun Sources(store:Tracked,busy:Boolean,selected:String,apps:List<Pair<String,String>>,changed:(String)->Unit) {
     val clipboard=LocalClipboardManager.current
     var url by remember {mutableStateOf("")}
     var assets by remember {mutableStateOf(emptyList<Asset>())}
     var search by remember {mutableStateOf("")}
     var page by remember {mutableIntStateOf(0)}
     var listing by remember {mutableStateOf(false)}
-    var pkg by remember {mutableStateOf("")}
+    var pkg by remember {mutableStateOf(selected)}
     var links by remember {mutableStateOf(store.followed())}
     var correcting by remember {mutableStateOf<Follow?>(null)}
-    var server by remember {mutableStateOf(store.server)}
+    var server by remember {mutableStateOf("")}
     var connected by remember {mutableStateOf(store.server.isNotBlank())}
     var publicKey by remember {mutableStateOf("")}
     val scope=rememberCoroutineScope()
-    var apps by remember {mutableStateOf(emptyList<Pair<String,String>>())}
-    LaunchedEffect(Unit) {
-        apps=withContext(Dispatchers.IO) {
-            val pm=store.app.packageManager
-            pm.getInstalledApplications(0).map { it.packageName to it.loadLabel(pm).toString() }.sortedBy { it.second.lowercase() }
-        }
-    }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+
+        if(selected.isBlank()){
+            Text(if(connected) "Q8B · paired" else "Q8B · optional",style=MaterialTheme.typography.titleLarge)
+            TextButton(enabled=connected && !busy,onClick={
+                scope.launch {
+                    changed("Testing connection…")
+                    changed(if(withContext(Dispatchers.IO){runCatching {store.ping()}.getOrDefault(false)})"Authenticated · protocol 2" else "Connection failed. Check pairing and network.")
+                }
+            }){Text("Test connection")}
+        Text("When paired, Check sends managed package versions, public signing fingerprints, source choices, tracked GitHub links and review history to your server. The phone keeps its own private key.")
+        if(!connected)OutlinedTextField(server,{server=it},label={Text("Server pairing code")},modifier=Modifier.fillMaxWidth(),maxLines=3)
+        Button(enabled=!busy,onClick={
+            scope.launch {
+                val pair=if(connected)store.server else server.trim()
+                runCatching {
+                    PrivateSSH.parse(pair)
+                    withContext(Dispatchers.IO){PrivateSSH.publicKey()}
+                }.onSuccess {
+                    publicKey=it
+                    if(!connected) { store.server=pair;store.clearCatalog();connected=true;store.enabled=true }
+                    changed("Approve this public key on your server, then tap Check.")
+                }.onFailure {changed("Check pairing code and Android Keystore.")}
+            }
+        }){Text(if(connected)"Show app public key" else "Set up pairing")}
+        if(publicKey.isNotBlank()) {
+            TextButton(onClick={clipboard.setText(AnnotatedString(publicKey));changed("App public key copied")}) {Text("Copy app public key")}
+        }
+        var confirm by remember { mutableStateOf(false) }
+        if(connected)TextButton(enabled=!busy,onClick={confirm=true}){Text("Forget server and local key")}
+        if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Remove pairing?")},
+            text={Text("This deletes this app’s key. Reconnecting will require approving a new key. Source exclusions stay on this phone.")},
+            confirmButton={TextButton(onClick={
+                store.forgetServer();server="";publicKey="";connected=false;confirm=false
+                changed("Local pairing removed. Revoke the key on your server.")
+            }){Text("Remove pairing")}},
+            dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
+        Text("Tracked packages default to private and asset sources. A standard or selected policy can opt back into stores. Pausing applies to the whole package.")
+
+            HorizontalDivider()
+        }
         Text("GitHub APK assets",style=MaterialTheme.typography.headlineSmall)
         Text("Paste a direct APK link or browse a release page. /releases follows the latest release. A tag stays fixed.")
         OutlinedTextField(url,{url=it;assets=emptyList()},label={Text("GitHub release or APK link")},modifier=Modifier.fillMaxWidth())
@@ -336,44 +359,47 @@ class TrackedActivity: ComponentActivity() {
             if(store.installed(pkg)==null)changed("Select an installed application.")
             else if(runCatching {Asset.parse(url)}.isFailure)changed("Use a github.com release download link ending in .apk")
             else {
+                store.enabled=true
                 store.follow(links.filter {it!=correcting}+Follow(pkg,Asset.parse(url).subscription))
                 correcting=null
                 links=store.followed();url="";pkg="";changed("Tracking saved. Tap Check.")
             }
         }){Text(if(correcting==null)"Track asset" else "Replace mapping")}
         if(correcting!=null)TextButton(onClick={correcting=null;url="";pkg=""}){Text("Cancel correction")}
-        links.forEach { sub ->
+        links.filter {selected.isEmpty() || it.pkg==selected}.forEach { sub ->
             Text(sub.pkg+"\n"+sub.url,style=MaterialTheme.typography.bodySmall)
             TextButton(enabled=!busy,onClick={correcting=sub;url=sub.url;pkg="";changed("Choose the correct package above and replace the mapping.")}){Text("Correct match")}
             TextButton(enabled=!busy,onClick={store.follow(links-sub);links=store.followed();changed("Stopped tracking that asset")}) {Text("Remove")}
         }
-        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-            Switch(scheduled,{store.toggle("schedule");scheduled=store.scheduled})
-            Text("Include in scheduled checks", Modifier.padding(start=8.dp))
+    }
+}
+
+@Composable fun SourcesAction(pkg:String,review:Boolean=false) {
+    var show by remember(pkg){ mutableStateOf(false) }
+    if(show) SourceSheet(pkg){show=false}
+    if(review) {
+        FilledTonalButton(onClick={show=true}) { Text("Review") }
+    } else {
+        Policies.epoch.collectAsState().value
+        val managed=pkg in Policies.managed || Policies.book.rules(pkg).isNotEmpty()
+        val allowed=Policies.sources(pkg)
+        val info=when {
+            allowed.isEmpty() -> "Paused"
+            managed -> allowed.first()
+            else -> "Choose sources"
         }
-        Text("Also enable scheduled checks in APKUpdater settings. Files stay on the server until you request them.")
-        HorizontalDivider()
-        Text("Private repository",style=MaterialTheme.typography.headlineSmall)
-        Text("When paired, Check sends managed package versions, public signing fingerprints, source choices, tracked GitHub links and review history to your server. The phone keeps its own private key.")
-        OutlinedTextField(server,{server=it},label={Text("Server pairing code")},modifier=Modifier.fillMaxWidth(),maxLines=3)
-        Button(enabled=!busy,onClick={
-            scope.launch {
-                val pair=server.trim()
-                runCatching {
-                    PrivateSSH.parse(pair)
-                    withContext(Dispatchers.IO){PrivateSSH.publicKey()}
-                }.onSuccess {
-                    publicKey=it;store.server=pair;store.clearCatalog();connected=true
-                    changed("Approve this public key on your server, then tap Check.")
-                }.onFailure {changed("Check pairing code and Android Keystore.")}
-            }
-        }){Text(if(connected)"Show app public key" else "Set up pairing")}
-        if(publicKey.isNotBlank()) {
-            TextButton(onClick={clipboard.setText(AnnotatedString(publicKey));changed("App public key copied")}) {Text("Copy app public key")}
+        IconButton(onClick={show=true}){
+            Icon(androidx.compose.ui.res.painterResource(when {
+                    allowed.isEmpty() -> com.apkupdater.R.drawable.ic_appstore_off
+                    managed -> com.apkupdater.R.drawable.ic_managed
+                    else -> com.apkupdater.R.drawable.ic_rules
+                }),
+                "$info · source rules and editions",
+                modifier=Modifier.size(20.dp),tint=when {
+                    allowed.isEmpty() -> MaterialTheme.colorScheme.error
+                    managed -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha=.72f)
+                })
         }
-        if(connected)TextButton(enabled=!busy,onClick={
-            store.forgetServer();server="";publicKey="";connected=false;changed("Local pairing removed. Revoke the key on your server.")
-        }){Text("Forget server and local key")}
-        Text("Tracked packages default to private and asset sources. A standard or selected policy can opt back into stores. Pausing applies to the whole package.")
     }
 }

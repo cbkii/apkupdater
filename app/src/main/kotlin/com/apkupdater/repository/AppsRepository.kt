@@ -19,7 +19,8 @@ class AppsRepository(
 	private val prefs: Prefs
 ) {
 
-	fun trackedPackages() = com.apkupdater.tracked.Tracked(context).protectedPackages()
+	val releases by lazy { com.apkupdater.tracked.Tracked(context) }
+
 
 	suspend fun getApps() = flow {
 		val all = context.packageManager.getInstalledPackages(PackageManager.MATCH_ALL + getSignatureFlag())

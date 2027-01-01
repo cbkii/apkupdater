@@ -1,4 +1,13 @@
 # APKUpdater [![](https://github.com/rumboalla/apkupdater/workflows/Android%20Build/badge.svg)](https://github.com/rumboalla/apkupdater/actions?query=workflow%3A%22Android+Build%22)
+
+## Native preview
+
+The optional Q8B source uses the existing Home tiles, Apps, Updates and Settings. It supports owner-approved release feeds, rolling GitHub APK assets, local source restrictions, review of same-version replacements and a private Debian companion. Ordinary sources work without pairing. The preview uses a separate package from upstream APKUpdater and upgrades the earlier paired previews in place.
+
+Follow the [Android user guide](USER_GUIDE.md) and [Debian setup guide](backend/README.md). The feature workflow tests both components from the same commit. CI APKs are unsigned. Use a signed maintainer draft to upgrade an existing preview.
+
+## Upstream overview
+
 **APKUpdater** is an open source tool that simplifies the process of **finding updates** for your installed apps.  
 It provides similar functionality to an app store, but instead of depending on a single source, it aggregates the results from **APKMirror**, **Aptoide**, **F-Droid**, **IzzyOnDroid**, **APKPure**, **GitLab** and **GitHub**.
 

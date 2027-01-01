@@ -1,5 +1,6 @@
 package com.apkupdater.viewmodel
 
+import com.apkupdater.tracked.Policies
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -25,7 +26,20 @@ class AppsViewModel(
 	// Pure view state: filtering an already-loaded list, so no repository reload and no
 	// persistence — "only ignored" is a temporary view, not a setting you want to find
 	// still switched on days later.
-	private val _query = MutableStateFlow("")
+	val tracking = MutableStateFlow("")
+    fun matching(category:String): (String)->Boolean {
+        val matches=if(category=="Unmatched") repository.releases.cache()?.items.orEmpty()
+            .filter {it.stage!="empty" && it.issue.isEmpty()}.map {it.pkg}.toSet() else emptySet()
+        return { pkg -> when(category){
+            "Tracked" -> pkg in Policies.managed
+            "Paused" -> Policies.sources(pkg).isEmpty()
+            "Restricted" -> pkg in Policies.managed || Policies.book.rules(pkg).isNotEmpty()
+            "Unmatched" -> pkg in Policies.managed && pkg !in matches
+            else -> true
+        }}
+    }
+
+    private val _query = MutableStateFlow("")
 	val query: StateFlow<String> = _query
 
 	private val _onlyIgnored = MutableStateFlow(false)

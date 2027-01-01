@@ -42,17 +42,6 @@ class UpdatesNotification(private val context: Context) {
     private val watchedId = 43
 
     @SuppressLint("MissingPermission")
-    fun showTrackedNotification(count:Int) {
-        createNotificationChannel()
-        if (!areNotificationsEnabled()) return
-        val tap=PendingIntent.getActivity(context, 84, Intent(context,com.apkupdater.tracked.TrackedActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        NotificationManagerCompat.from(context).notify(84951,NotificationCompat.Builder(context,channelId)
-            .setSmallIcon(R.drawable.ic_install).setContentTitle("Tracked releases")
-            .setContentText("$count new or changed files to review").setContentIntent(tap).setAutoCancel(true).build())
-    }
-
-    @SuppressLint("MissingPermission")
     fun showUpdateNotification(num: Int) {
         // Intent for the notification click
         val intent = Intent(context, MainActivity::class.java).apply {

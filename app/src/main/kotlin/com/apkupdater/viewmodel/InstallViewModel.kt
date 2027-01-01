@@ -94,11 +94,7 @@ abstract class InstallViewModel(
         uriHandler: UriHandler,
         notificationPermission: ManagedActivityResultLauncher<String, Boolean>? = null
     ) {
-        if (!Policies.permits(update)) {
-            context.startActivity(android.content.Intent(context,com.apkupdater.tracked.TrackedActivity::class.java)
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-            return
-        }
+        if (update.reviewOffer != null || !Policies.permits(update)) return
         notificationPermission?.let { notification.checkNotificationPermission(it) }
         // Clear whatever the LAST attempt on this app left in the shade. It has to happen
         // here, when a new attempt starts — doing it in finishInstall() cancelled the success
