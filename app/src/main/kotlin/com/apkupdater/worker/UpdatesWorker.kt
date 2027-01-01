@@ -1,6 +1,7 @@
 package com.apkupdater.worker
 
 import android.content.Context
+import com.apkupdater.tracked.code
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -59,12 +60,14 @@ class UpdatesWorker(
         // Skipped versions are not counted (build 179). The Updates tab never listed them, so a
         // notification saying "5 updates" opened a list of 3 — and a version skipped for good kept
         // the notification coming back after every scheduled check.
+        val tracked = com.apkupdater.tracked.Tracked(applicationContext)
+        val protected = tracked.protectedPackages()
         val skipped = prefs.ignoredVersions.get().toHashSet()
         var last: List<AppUpdate> = emptyList()
         updatesRepository.updates().collect { found ->
             last = found
             // Installed apps only: a watched app's new version is not an update of anything here.
-            val count = found.count { it.id !in skipped && !it.watched }
+            val count = found.count { it.packageName !in protected && it.id !in skipped && !it.watched }
             if (count > 0) {
                 notification.showUpdateNotification(count)
             }
@@ -73,6 +76,16 @@ class UpdatesWorker(
         // otherwise be re-posted nine times as the list grows.
         if (prefs.notifyWatched.get()) {
             notification.showWatchedNotification(last.filter { it.watched }.map { it.name }.distinct())
+        }
+        if (tracked.scheduled) {
+            try {
+                val before = tracked.cache()?.items.orEmpty().filter { it.issue.isEmpty() }.map { it.key }.toSet()
+                val count = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { tracked.refresh() }
+                    .items.count { it.issue.isEmpty() && it.key !in before && tracked.last(it).isBlank() &&
+                        (it.code == 0L || it.code >= (tracked.installed(it.pkg)?.code() ?: Long.MAX_VALUE)) && !tracked.skipped(it) && !tracked.pinned(it.pkg) }
+                if (count > 0) notification.showTrackedNotification(count)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+              catch (_: Exception) { /* Private feed failures must not affect regular checks. */ }
         }
         // Release idle connections so Android doesn't count the app as "background active"
         okHttpClient.connectionPool.evictAll()

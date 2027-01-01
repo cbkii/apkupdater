@@ -19,6 +19,8 @@ class AppsRepository(
 	private val prefs: Prefs
 ) {
 
+	fun trackedPackages() = com.apkupdater.tracked.Tracked(context).protectedPackages()
+
 	suspend fun getApps() = flow {
 		val all = context.packageManager.getInstalledPackages(PackageManager.MATCH_ALL + getSignatureFlag())
 		// Our own install records are pruned HERE, against the complete list and before any of

@@ -188,7 +188,7 @@ fun HomeTopBar(
 			Icon(Icons.Filled.Home, null)
 		}
 	},
-	actions = { HomeMoreAction(updatesViewModel, searchActive, onOpenSourcesSettings) }
+	actions = { com.apkupdater.tracked.TrackedButton(); HomeMoreAction(updatesViewModel, searchActive, onOpenSourcesSettings) }
 )
 
 /**

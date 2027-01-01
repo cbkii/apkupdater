@@ -438,6 +438,7 @@ fun UpdatesTopBar(
 	title = { Text(stringResource(R.string.tab_updates), maxLines = 1, overflow = TextOverflow.Ellipsis) },
 	colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.statusBarColor()),
 	actions = {
+		com.apkupdater.tracked.TrackedButton()
 		// Recount on entering the tab. The figure used to be refreshed only by an update
 		// check, so downloads started from Search left it stale at zero — the chip stayed
 		// hidden while there really were tens of megabytes sitting in the cache.

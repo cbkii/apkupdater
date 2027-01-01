@@ -20,3 +20,7 @@
 
 # Shizuku
 -keep class rikka.shizuku.** { *; }
+
+# Tracked source models are serialized by Gson. JSch resolves algorithms by name.
+-keep class com.apkupdater.tracked.** { *; }
+-keep class com.jcraft.jsch.** { *; }

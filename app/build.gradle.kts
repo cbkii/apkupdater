@@ -53,6 +53,16 @@ android {
         }
     }
 
+    buildTypes.create("preview") {
+        initWith(buildTypes.getByName("release"))
+        isMinifyEnabled = false
+        isDebuggable = false
+        signingConfig = null
+        applicationIdSuffix = ".tracked"
+        versionNameSuffix = "-tracked.1"
+        matchingFallbacks += listOf("release")
+    }
+
     applicationVariants.configureEach {
         outputs.configureEach {
             val variant = (this as BaseVariantOutputImpl)
@@ -73,6 +83,7 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
         }
     }
 
@@ -99,6 +110,8 @@ configurations.all {
 }
 
 dependencies {
+    implementation("com.github.mwiede:jsch:2.28.10")
+    implementation("com.android.tools.build:apksig:8.6.1")
 
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.compose.material3:material3:1.3.1")

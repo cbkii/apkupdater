@@ -92,7 +92,9 @@ class UpdatesRepository(
                 // every source compares against that the way it compares against an installed one.
                 // Their cards come back marked, for the Updates tab's other side.
                 val watched = watchList.notInstalled().associateBy { it.packageName }
-                val filtered = apps.filter { !it.ignored } + watched.values.map { it.toAppInstalled() }
+                val tracked = appsRepository.trackedPackages()
+                val filtered = (apps.filter { !it.ignored } + watched.values.map { it.toAppInstalled() })
+                    .filterNot { it.packageName in tracked }
                 val sourceNames = mutableListOf<String>()
                 val sourceFlows = mutableListOf<Flow<List<AppUpdate>>>()
                 val sourceObjs = mutableListOf<Source>()
