@@ -13,7 +13,7 @@ import com.apkupdater.util.name
 @Suppress("DEPRECATION")
 fun PackageInfo.toAppInstalled(
 	context: Context,
-	ignored: List<String>,
+	ignored: Collection<String>,
 	installer: String = "",
 	installedFrom: String = ""
 ) = AppInstalled(
@@ -28,7 +28,9 @@ fun PackageInfo.toAppInstalled(
 	lastUpdateTime,
 	firstInstallTime,
 	installer,
-	installedFrom
+    installedFrom,
+    (applicationInfo?.flags ?: 0) and (android.content.pm.ApplicationInfo.FLAG_SYSTEM or android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0,
+    applicationInfo?.enabled == false
 )
 
 fun iconUri(packageName: String, id: Int): Uri = Uri.parse("android.resource://$packageName/$id")

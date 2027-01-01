@@ -53,109 +53,125 @@ import com.apkupdater.viewmodel.AppsViewModel
 import org.koin.androidx.compose.koinViewModel
 
 
+import com.apkupdater.tracked.*
+import androidx.compose.material3.*
 @Composable
 fun AppsScreen(
-	viewModel: AppsViewModel = koinViewModel(),
-	onFindUpdates: (AppInstalled) -> Unit = {}
-) {
-	viewModel.state().collectAsStateWithLifecycle().value.onLoading {
-		AppsScreenLoading(viewModel, it)
-	}.onError {
-		AppsScreenError()
-	}.onSuccess {
-		AppsScreenSuccess(viewModel, it, onFindUpdates)
-	}
-}
-
-@Composable
-fun AppsScreenSuccess(
-	viewModel: AppsViewModel,
-	state: AppsUiState.Success,
-	onFindUpdates: (AppInstalled) -> Unit = {}
-) = Column {
-	AppsTopBar(viewModel)
-	AppsFilterBar(viewModel, state.excludeSystem, state.excludeAppStore, state.excludeDisabled)
-
-	val context = LocalContext.current
-	val query by viewModel.query.collectAsStateWithLifecycle()
-	val onlyIgnored by viewModel.onlyIgnored.collectAsStateWithLifecycle()
-	val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
-	// Memoised: the list can be several hundred apps and recomposes on every keystroke.
-	// Sorting last, and after filtering, so it runs over the short list rather than all of them.
-	val category by viewModel.tracking.collectAsStateWithLifecycle()
-    val revision by com.apkupdater.tracked.Policies.epoch.collectAsStateWithLifecycle()
-    val matches = remember(category,revision){viewModel.matching(category)}
-    val apps = remember(state.apps, query, onlyIgnored, sortOrder, matches) {
-		val text = query.trim()
-		state.apps
-			.filter { (!onlyIgnored || it.ignored) && matches(it.packageName) }
-			.filter { text.isEmpty() || it.name.contains(text, true) || it.packageName.contains(text, true) }
-			.orderedBy(AppsSort.from(sortOrder))
-	}
-
-	Box(Modifier.weight(1f).fillMaxWidth()) {
-		TvInstalledGrid {
-			items(apps, key = { it.packageName }) {
-				TvInstalledItem(
-					it,
-					onIgnore = { app -> viewModel.ignore(app) },
-					onOpenInfo = { packageName -> context.openAppInfo(packageName) },
-					onFindUpdates = onFindUpdates
-				)
-			}
-		}
-	}
-}
-
-@Composable
-fun AppsScreenLoading(viewModel: AppsViewModel, state: AppsUiState.Loading) = Column {
-	AppsTopBar(viewModel)
-	AppsFilterBar(viewModel, state.excludeSystem, state.excludeAppStore, state.excludeDisabled)
-	Box(Modifier.weight(1f).fillMaxWidth()) { LoadingGrid() }
-}
-
-/**
- * Filter chips + search over the installed apps.
- *
- * The chips read positively ("show these"), while the stored preferences are negative
- * ("exclude these") — the flags are inverted right here so the UI stays intuitive without
- * migrating anyone's settings. "Only ignored" is the odd one out: it narrows the list instead
- * of widening it, which is why its label says so explicitly.
- */
-@Composable
-fun AppsFilterBar(
-	viewModel: AppsViewModel,
-	excludeSystem: Boolean,
-	excludeAppStore: Boolean,
-	excludeDisabled: Boolean
-) {
-	val query by viewModel.query.collectAsStateWithLifecycle()
-	val onlyIgnored by viewModel.onlyIgnored.collectAsStateWithLifecycle()
-
-	Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-		Row(
-			Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-			horizontalArrangement = Arrangement.spacedBy(8.dp)
-		) {
-			AppFilterChip(!excludeSystem, stringResource(R.string.filter_system)) { viewModel.onSystemClick() }
-			AppFilterChip(!excludeAppStore, stringResource(R.string.filter_store)) { viewModel.onAppStoreClick() }
-			AppFilterChip(!excludeDisabled, stringResource(R.string.filter_disabled)) { viewModel.onDisabledClick() }
-			AppFilterChip(onlyIgnored, stringResource(R.string.filter_only_ignored)) { viewModel.onOnlyIgnoredClick() }
-            val selected by viewModel.tracking.collectAsStateWithLifecycle()
-            listOf("Tracked","Restricted","Paused","Unmatched").forEach { category ->
-                AppFilterChip(selected==category,category) {
-                    viewModel.tracking.value=if(selected==category) "" else category
+    viewModel:AppsViewModel=koinViewModel(),
+    onFindUpdates:(AppInstalled)->Unit={}
+){
+    val state by viewModel.state().collectAsStateWithLifecycle()
+    val context=LocalContext.current
+    val query by viewModel.query.collectAsStateWithLifecycle()
+    val filter by viewModel.filter.collectAsStateWithLifecycle()
+    val sort by viewModel.sortOrder.collectAsStateWithLifecycle()
+    val revision by Policies.epoch.collectAsStateWithLifecycle()
+    val inventory=(state as? AppsUiState.Success)?.apps.orEmpty()
+    val sourceInfo=remember(inventory,revision){
+        val matches=if(inventory.isNotEmpty())viewModel.matching() else emptySet()
+        inventory.associate { app ->
+            val pkg=app.packageName
+            val rules=Policies.book.rules(pkg)
+            val allowed=Policies.configured(pkg)
+            val tags=buildSet {
+                if(pkg in Policies.managed || rules.isNotEmpty())add("Restricted") else add("Default")
+                if(allowed.isEmpty() || !Policies.active(pkg) && !Policies.ignored(pkg))add("Paused")
+                if(pkg in Policies.managed && pkg !in matches)add("Unmatched")
+                if(pkg in Policies.book.apps)add("Custom")
+                if(Policies.book.groups.values.any {pkg in it.packages})add("Group")
+                if("Play" !in allowed)add("No Play")
+                addAll(rules.map{it.mode})
+            }
+            pkg to (allowed to tags)
+        }
+    }
+    val apps=remember(inventory,query,filter,sort,revision){
+        inventory.map{it.copy(ignored=Policies.ignored(it.packageName))}.filter {
+            val (allowed,tags)=sourceInfo.getValue(it.packageName)
+            filter.matches(it,query,allowed,tags)
+        }.orderedBy(AppsSort.from(sort))
+    }
+    val visible=remember(apps){apps.mapTo(linkedSetOf()){it.packageName}}
+    var selecting by remember { mutableStateOf(false) }
+    var selection by remember {mutableStateOf(emptySet<String>())}
+    val selected=selection.intersect(visible)
+    var edit by remember { mutableStateOf(emptySet<String>()) }
+    var more by remember {mutableStateOf(false)}
+    fun clear(){selection=emptySet();selecting=false}
+    fun change(next:AppFilter){selection=emptySet();viewModel.filter.value=next}
+    fun reset(){change(AppFilter());viewModel.query.value="";more=false;clear()}
+    fun toggle(pkg:String){selection=if(pkg in selected)selected-pkg else selected+pkg}
+    androidx.activity.compose.BackHandler(selecting){clear()}
+    if(edit.isNotEmpty()) SourceOrderDialog(edit,if(edit.size==1)apps.firstOrNull{it.packageName in edit}?.name.orEmpty() else "${edit.size} apps",
+        onClose={edit=emptySet()})
+    Column {
+        AppsTopBar(viewModel,selecting,{if(selecting)clear() else selecting=true},{reset()})
+        Column(Modifier.fillMaxWidth().padding(horizontal=12.dp)){
+            TvTextField(value=query,onValueChange={selection=emptySet();viewModel.query.value=it},
+                placeholder={Text("Search apps or packages")},leadingIcon=Icons.Filled.Search,modifier=Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically){
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    AppFilterChip(filter==AppFilter(),"All"){change(AppFilter())}
+                    AppFilterChip(filter.tracked==true,"Tracked"){change(filter.copy(tracked=if(filter.tracked==true)null else true))}
+                    AppFilterChip(filter.tracked==false,"Ignored"){change(filter.copy(tracked=if(filter.tracked==false)null else false))}
+                }
+                val n=listOf(filter.system!=null,filter.disabled,filter.store,filter.source!="",filter.policy!="").count{it}
+                TextButton(onClick={more=!more}){Text(if(more)"Less" else if(n>0)"Filters · $n" else "Filters")}
+            }
+            if(more){
+                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    AppFilterChip(filter.system==true,"System"){change(filter.copy(system=if(filter.system==true)null else true))}
+                    AppFilterChip(filter.system==false,"User"){change(filter.copy(system=if(filter.system==false)null else false))}
+                    AppFilterChip(filter.disabled,"Disabled"){change(filter.copy(disabled=!filter.disabled))}
+                    AppFilterChip(filter.store,"Store"){change(filter.copy(store=!filter.store))}
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    FilterChoice("Source",providers,filter.source){change(filter.copy(source=it))}
+                    FilterChoice("Policy",listOf("Default","Restricted","Group","Custom","No Play","Paused","Unmatched","standard","developer","modified","selected"),filter.policy){change(filter.copy(policy=it))}
                 }
             }
-		}
-		TvTextField(
-			value = query,
-			onValueChange = { viewModel.onQueryChange(it) },
-			placeholder = { Text(stringResource(R.string.filter_search_hint)) },
-			leadingIcon = Icons.Filled.Search,
-			modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-		)
-	}
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Text("${apps.size} of ${inventory.size}"+if(selecting)" · ${selected.size} selected" else " apps",
+                    Modifier.weight(1f).padding(vertical=6.dp),style=MaterialTheme.typography.bodyMedium)
+                if(selecting)TextButton(onClick={selection=if(selected==visible)emptySet() else visible}){
+                    Text(if(selected==visible)"Deselect all" else "Select all ${visible.size}")
+                }
+            }
+            if(selecting) Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                Button(enabled=selected.isNotEmpty(),onClick={Policies.track(selected,true);clear()}){Text("Track")}
+                OutlinedButton(enabled=selected.isNotEmpty(),onClick={Policies.track(selected,false);clear()}){Text("Ignore")}
+                TextButton(enabled=selected.isNotEmpty(),onClick={edit=selected}){Text("Sources")}
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()){
+            when {
+                state is AppsUiState.Loading -> LoadingGrid()
+                state is AppsUiState.Error -> DefaultErrorScreen()
+                apps.isEmpty() -> TextButton(onClick={reset()},modifier=Modifier.align(Alignment.Center)){Text("No matches · Reset filters")}
+                else -> androidx.compose.runtime.key(filter,query,sort){
+                    TvInstalledGrid {
+                        items(apps,key={it.packageName}){app->
+                            TvInstalledItem(app,onIgnore={Policies.track(setOf(it),app.ignored)},
+                                onOpenInfo={context.openAppInfo(it)},onFindUpdates=onFindUpdates,
+                                selected=if(selecting)app.packageName in selected else null,onSelect={toggle(app.packageName)})
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun FilterChoice(title:String,options:List<String>,selected:String,onChange:(String)->Unit){
+    var open by remember {mutableStateOf(false)}
+    Box {
+        OutlinedButton(onClick={open=true}){Text("$title · "+if(selected.isBlank())"Any" else displayName(selected))}
+        DropdownMenu(expanded=open,onDismissRequest={open=false}){
+            (listOf("")+options).forEach {v->
+                DropdownMenuItem(text={Text(if(v.isBlank())"Any" else displayName(v))},onClick={open=false;onChange(v)})
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -175,7 +191,7 @@ private fun AppFilterChip(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppsTopBar(viewModel: AppsViewModel) = TopAppBar(
+fun AppsTopBar(viewModel: AppsViewModel,selecting:Boolean,toggle:()->Unit,reset:()->Unit) = TopAppBar(
 	title = { Text(stringResource(R.string.tab_apps)) },
 	colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.statusBarColor()),
 	navigationIcon = {
@@ -183,7 +199,11 @@ fun AppsTopBar(viewModel: AppsViewModel) = TopAppBar(
 			Icon(Icons.Filled.Apps, null)
 		}
 	},
-	actions = { AppsSortAction(viewModel) }
+	actions = {
+        TextButton(onClick=reset){Text("Reset")}
+        TextButton(onClick=toggle){Text(if(selecting)"Done" else "Select")}
+        AppsSortAction(viewModel)
+    }
 )
 
 /**

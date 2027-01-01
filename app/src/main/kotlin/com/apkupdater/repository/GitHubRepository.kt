@@ -98,7 +98,8 @@ class GitHubRepository(
     suspend fun updates(apps: List<AppInstalled>) = flow {
         errorWarned.set(false)
         val tally = FailureTally()
-        val checks = mutableListOf(selfCheck(tally))
+        val checks = mutableListOf<Flow<List<AppUpdate>>>()
+        if (apps.any { it.packageName == BuildConfig.APPLICATION_ID }) checks.add(selfCheck(tally))
         val allApps = loadAllApps()
 
         allApps.forEach { app ->
@@ -145,6 +146,10 @@ class GitHubRepository(
             }
         }
 
+        if (checks.isEmpty()) {
+            emit(emptyList())
+            return@flow
+        }
         checks.combine { all ->
             emit(all.flatMap { it })
         }.collect()
@@ -168,7 +173,8 @@ class GitHubRepository(
         val allApps = loadAllApps()
 
         allApps.forEach { app ->
-            if (app.repo.contains(text, true) || app.user.contains(text, true) || app.packageName.contains(text, true)) {
+            if (com.apkupdater.tracked.Policies.allows(app.packageName,"GitHub") &&
+                (app.repo.contains(text, true) || app.user.contains(text, true) || app.packageName.contains(text, true))) {
                 checks.add(checkApp(
                     null, app.user, app.repo, app.packageName, "?",
                     app.extra, app.releaseNameFilter, app.releaseInclude, app.releaseExclude, tally

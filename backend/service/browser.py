@@ -80,6 +80,9 @@ def block(page):
 
 
 def run(k, item, idx=0):
+    limit = min(260, max(1, int(item.get("transferLimit", 185))))
+    deadline = time.monotonic() + limit
+    signal.alarm(min(185, limit))
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
             chromium_sandbox=True,
@@ -217,6 +220,11 @@ def run(k, item, idx=0):
         x = downloads[0]
         f = Path.cwd() / (k + ".part")
         print("stage", url.urlsplit(x.url).hostname, 5, flush=True)
+        # Only a single permitted download can use the extra transfer time.
+        remaining = int(deadline - time.monotonic())
+        if remaining < 1:
+            return "Browser time limit reached"
+        signal.alarm(remaining)
         x.save_as(f)
         if not 65536 <= f.stat().st_size <= 600 * 1024**2 or f.open("rb").read(4) != b"PK\x03\x04":
             return "unexpected file"
@@ -231,7 +239,6 @@ def run(k, item, idx=0):
 
 
 if __name__ == "__main__":
-    signal.alarm(185)
     os.umask(0o077)
     item = json.load(sys.stdin)
     print(run(item["slug"], item, item["index"]), flush=True)

@@ -31,6 +31,96 @@ class PolicyTest {
     } as SharedPreferences
     @Before fun setup(){Policies.load(prefs)}
     private val b=Book(groups=mapOf("Team" to Group(setOf(p),Rule("no-play",deny=setOf("Play")))))
+    @Test fun explicitAppChoiceOverridesOnlyItsGroupDefault(){
+        val group=Book(groups=mapOf("mine" to Group(setOf(p,q),Rule("no-play"))))
+        val before=group.copy(apps=mapOf(p to Rule(order=listOf("Play"))))
+        assertFalse("Play" in before.sources(p))
+        val selected=before.editSources(setOf(p),"Play",true,setOf(p,q))
+        assertEquals("Play",selected.sources(p,true).first())
+        assertFalse("Play" in selected.sources(q))
+        assertEquals(group.groups,selected.groups)
+        val saved=PolicyCodec.read(PolicyCodec.gson.toJson(selected))
+        assertEquals(selected,saved)
+        assertFalse("Play" in saved.resetSources(setOf(p)).sources(p))
+        assertFalse("Play" in saved.editSources(setOf(p),"Play",false,emptySet()).sources(p))
+        assertFalse("Play" in saved.copy(disabled=setOf("Play")).sources(p))
+        assertFalse("GitHub" in saved.sources(p,true))
+    }
+
+    @Test fun installedOptInAndMigration(){
+        val migrated=initialTracking(listOf(p,q,p,""),listOf(q))
+        assertEquals(setOf(p),migrated)
+        storage["following4"]=migrated
+        Policies.load(prefs)
+        Policies.inventory(setOf(p,q,"org.new"))
+        assertFalse(Policies.ignored(p))
+        assertTrue(Policies.ignored(q))
+        assertFalse(Policies.allowQuery("org.new","Play"))
+        assertTrue(Policies.sources(q).isEmpty())
+        assertTrue(Policies.sources("org.new").isEmpty())
+        assertTrue(Policies.allows("org.notInstalled","Play"))
+        Policies.track(setOf(q),true)
+        assertTrue(Policies.allows(q,"Play"))
+        Policies.track(setOf(p),false)
+        Policies.load(prefs)
+        Policies.inventory(setOf(p,q))
+        assertEquals(setOf(q),Policies.following)
+        assertFalse(Policies.allows(p,"Play"))
+        assertTrue(Policies.sources(p).isEmpty())
+        assertThrows(IllegalStateException::class.java){Policies.requirePlay(listOf(p))}
+    }
+
+    @Test fun overridesDoNotCancelGroupOrGlobalRestrictions(){
+        val direct=Book(apps=mapOf(p to Rule("modified",favourite="RockMods|edition|")))
+        val allow=direct.withSwitch(p,"Play",true,true)
+        assertTrue("Play" in allow.sources(p,true))
+        assertFalse("GitHub" in allow.sources(p,true))
+        assertFalse("Play" in allow.copy(groups=b.groups).withSwitch(p,"Play",true,true).sources(p,true))
+        val off=allow.copy(disabled=setOf("Telegram"))
+        assertFalse("Telegram" in off.sources(q))
+        assertFalse("Play" in off.withSwitch(p,"Play",false,true).sources(p,true))
+        assertFalse("Play" in allow.resetSources(setOf(p)).sources(p,true))
+        assertEquals("RockMods|edition|",allow.resetSources(setOf(p)).apps[p]?.favourite)
+        assertEquals(off,PolicyCodec.read(PolicyCodec.gson.toJson(off)))
+        assertEquals(emptySet<String>(),PolicyCodec.read("""{"schema":2,"apps":{},"groups":{}}""").disabled)
+    }
+
+    @Test fun selectAllAcrossPages(){
+        val inventory=(0..400).map {id->
+            mock(AppInstalled::class.java).also {
+                doReturn("org.test.app$id").`when`(it).packageName
+                doReturn("Reader $id").`when`(it).name
+                doReturn(id%3==0).`when`(it).system
+                doReturn(id%2==0).`when`(it).disabled
+                doReturn(id%5==0).`when`(it).ignored
+            }
+        }
+        val filter=AppFilter(system=true,disabled=true,tracked=true,source="Play",policy="Custom")
+        assertEquals(401,inventory.count{AppFilter().matches(it,"",emptyList(),emptySet())})
+        val matches=inventory.filter{filter.matches(it,"ORG.TEST",listOf("Play"),setOf("Custom"))}.map{it.packageName}.toSet()
+        assertEquals((0..400 step 6).filter{it%5!=0}.map{"org.test.app$it"}.toSet(),matches)
+        assertFalse(filter.matches(inventory[6],"Reader",emptyList(),setOf("Custom")))
+        assertFalse(filter.matches(inventory[6],"Reader",listOf("Play"),emptySet()))
+        assertTrue(filter.matches(inventory[6],"reader 6",listOf("Play"),setOf("Custom")))
+        val before=setOf("org.test.app1")
+        assertEquals(before,changeTracking(changeTracking(before,matches,true),matches,false))
+    }
+
+    @Test fun sourceMoveAndIgnoredQueue(){
+        val order=listOf("Play","GitLab","GitHub")
+        assertEquals(order,orderMove(order,"Play",-1))
+        assertEquals(listOf("GitLab","Play","GitHub"),orderMove(order,"Play",1))
+        val card=mock(AppUpdate::class.java)
+        doReturn(q).`when`(card).packageName
+        doReturn(PlaySource).`when`(card).source
+        Policies.inventory(setOf(q))
+        assertFalse(Policies.permits(card))
+        assertNull(Policies.batchChoice(listOf(card)))
+        Policies.track(setOf(q),true)
+        assertTrue(Policies.permits(card))
+        Policies.track(setOf(q),false)
+        assertThrows(IllegalStateException::class.java){Policies.gate(card)}
+    }
     @Test fun importerRetainsDormantAndCase(){
         val json="""{"templates":{"Trial":{"appList":["com.test.MixedCase","com.test.MixedCase","com.android.shell","org.example.absent"]}}}"""
         val g=PolicyCodec.read(json).groups.getValue("Trial")

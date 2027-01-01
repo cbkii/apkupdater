@@ -1,6 +1,7 @@
 package com.apkupdater.tracked
 
 import android.content.Context
+import kotlinx.coroutines.launch
 import android.content.pm.PackageManager
 import com.google.gson.Gson
 import okhttp3.OkHttpClient
@@ -32,16 +33,17 @@ class Tracked(context:Context) {
     private val gson get()=codec
     var enabled:Boolean
         get()=prefs.getBoolean("enabled3",server.isNotBlank() || prefs.getString("links","[]")!="[]")
-        set(value){ prefs.edit().putBoolean("enabled3",value).apply(); Policies.changed() }
+        set(value){ prefs.edit().putBoolean("enabled3",value).apply(); Policies.storeChanges() }
     val scheduled get()=prefs.getBoolean("schedule",false)
     var server:String
         get()=prefs.getString("server","").orEmpty()
-        set(v) { prefs.edit().putString("server",v).apply() }
+        set(v) { prefs.edit().putString("server",v).apply(); Policies.storeChanges(false) }
     fun followed()=gson.fromJson(prefs.getString("links","[]"),Array<Follow>::class.java).toList()
     fun follow(links:List<Follow>) {
         Policies.protect(links.map { it.pkg })
         prefs.edit().putString("links",gson.toJson(links.distinct())).apply()
         clearCatalog()
+        Policies.storeChanges()
     }
     fun cache():Snapshot? = if(!prefs.getBoolean("tracked2",false)) null else prefs.getString("catalog",null)?.let {
         gson.fromJson(it,Snapshot::class.java).let { snap -> snap.copy(items=snap.items.filter { o ->
@@ -72,7 +74,7 @@ class Tracked(context:Context) {
     fun forgetServer(){
         PrivateSSH.forget()
         prefs.edit().remove("server").remove("catalog").remove("syncToken").remove("conflict").apply()
-        Policies.changed()
+        Policies.storeChanges()
     }
     @Suppress("DEPRECATION")
     fun installed(pkg:String)=try { app.packageManager.getPackageInfo(pkg,0) }
@@ -183,6 +185,24 @@ class Tracked(context:Context) {
             .putStringSet(key,if(skipped(o))old-o.revision else old+o.revision).apply()
         Policies.changed()
     }
+    // A short coalesced policy write. No catalogue check or acquisition.
+    fun scheduleSync(){
+        if(!enabled || server.isBlank())return
+        val generation=syncGeneration.incrementAndGet()
+        syncScope.launch {
+            kotlinx.coroutines.delay(650)
+            synchronized(lock){
+                if(syncGeneration.get()!=generation || !enabled || server.isBlank() || conflict || Policies.invalid)return@synchronized
+                runCatching {
+                    val spec=server
+                    val profiles=request(spec,"profiles2").getJSONArray("packages")
+                    val packages=(0 until profiles.length()).map{profiles.getString(it)}.toSet()
+                    Policies.protect(packages)
+                    sync(spec,packages,followed(),null)
+                }.onFailure { android.util.Log.i("APKUpdater","Rules pending next check") }
+            }
+        }
+    }
     fun refresh(only:String="",eligible:Set<String>?=null):Snapshot = synchronized(lock) {
         check(enabled && !Policies.invalid) { "Invalid source rules" }
         val spec=server
@@ -191,6 +211,8 @@ class Tracked(context:Context) {
         val errors=mutableListOf<String>()
         val previous=cache()
         val startBook=Policies.book
+        val selection=Policies.following
+        val enabledBefore=Policies.global()
         if(only.isNotEmpty())items+=previous?.items.orEmpty().filter { it.pkg!=only }
         val responses=mutableMapOf<String,Result<JSONObject>>()
         if(spec.isBlank()) for (sub in links) {
@@ -225,7 +247,7 @@ class Tracked(context:Context) {
             Policies.protect(managed)
             val token=sync(spec,managed,links,eligible)
             val requested=managed+links.map { it.pkg }
-            check(enabled && startBook==Policies.book && !Thread.currentThread().isInterrupted)
+            check(enabled && startBook==Policies.book && selection==Policies.following && enabledBefore==Policies.global() && !Thread.currentThread().isInterrupted)
             val data=if(only.isEmpty() || only in requested)
                 request(spec,"catalog2 $token"+if(only.isNotEmpty())" $only" else "")
             else JSONObject().put("offers",org.json.JSONArray()).put("errors",org.json.JSONArray()).put("token",token)
@@ -254,7 +276,7 @@ class Tracked(context:Context) {
                     entry.bytes in 1..629145600 && entry.code>0)
                 if(Policies.rank(entry)!=Int.MAX_VALUE)remote+=entry
             }
-            for(pkg in requested) if((only.isEmpty() || only==pkg) && remote.none { it.pkg==pkg } && installed(pkg)!=null)
+            for(pkg in requested) if((only.isEmpty() || only==pkg) && remote.none { it.pkg==pkg } && installed(pkg)!=null && Policies.active(pkg))
                 remote+=Offer(pkg,"Private repository","No release found","","",0,"","No matching listing",stage="empty")
             check(spec==server)
             prefs.edit().putStringSet("protected",managed).apply()
@@ -309,6 +331,8 @@ class Tracked(context:Context) {
     }
 
     companion object {
+        private val syncScope=kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()+kotlinx.coroutines.Dispatchers.IO)
+        private val syncGeneration=java.util.concurrent.atomic.AtomicLong()
         private val codec=Gson()
         private val lock=Any()
         val hex64=Regex("[0-9a-f]{64}")

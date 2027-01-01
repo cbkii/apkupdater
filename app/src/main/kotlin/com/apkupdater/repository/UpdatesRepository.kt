@@ -144,7 +144,7 @@ class UpdatesRepository(
                     onSourceComplete?.invoke(0, totalSources, remaining.toList())
                     val wrappedSources = sourceFlows.mapIndexed { index, source ->
                         flow {
-                            val result = withTimeoutOrNull(if(sourceObjs[index]==Q8BSource) 270_000L else SOURCE_TIMEOUT_MS) {
+                            val result = withTimeoutOrNull(if(sourceObjs[index]==Q8BSource) 345_000L else SOURCE_TIMEOUT_MS) {
                                 val items = mutableListOf<AppUpdate>()
                                 source.collect { items.addAll(it) }
                                 items

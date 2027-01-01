@@ -388,7 +388,7 @@ def catalog(token, only=""):
                 else:
                     stage = "browser"
                     index = job.get("index", int(p.get("mirror", 0)))
-                    result = acquisition.browser(item, index)
+                    result = acquisition.browser(item, index, time.monotonic() - start)
                     if re.fullmatch("[0-9a-f]{64}", result):
                         sha = result
                     else:
@@ -461,7 +461,7 @@ def catalog(token, only=""):
                         job.pop("sha", None)
                         job["edit"] = item["edited"]
                         result = acquisition.browser(
-                            dict(slug="release", mirror=item["links"][0]), 0
+                            dict(slug="release", mirror=item["links"][0]), 0, time.monotonic() - start
                         )
                         if re.fullmatch("[0-9a-f]{64}", result):
                             sha = result

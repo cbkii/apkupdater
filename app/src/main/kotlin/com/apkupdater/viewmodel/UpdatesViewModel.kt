@@ -797,7 +797,7 @@ class UpdatesViewModel(
 			installedNow = emptyMap()
 		} else {
 			enabled = updatesRepository.enabledSources().toSet()
-			ignoredApps = prefs.ignoredApps.get().toSet()
+			ignoredApps = Policies.installed - Policies.following
 			installedNow = (state.value.updates() + state.value.skipped())
 				.filter { it.source !in answered }
 				.map { it.packageName }

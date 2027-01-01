@@ -125,7 +125,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE }
             TextButton(onClick={back()}){Text(if(busy)"Stop" else "Back")}
 
             if(panel==Panel.DETAILS && review==null && !policy && !config){
-                TextButton(enabled=!busy,onClick={policy=true;message=""}){Text("Rules")}
+                TextButton(enabled=!busy,onClick={policy=true;message=""}){Text("Sources")}
                 TextButton(enabled=!busy,onClick={config=true;message=""}){Text("GitHub asset")}
             }
         }
@@ -145,7 +145,8 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE }
         Text("Also enable scheduled checks in APKUpdater settings. Files stay on the server until you request them.")
 
         }else if(policy){
-            PolicyEditor(selected,apps){ if(panel==Panel.RULES) close() else {policy=false;message=it;snapshot=store.cache();revision++} }
+            if(selected.isNotEmpty())SourceOrderDialog(setOf(selected),apps.firstOrNull{it.first==selected}?.second.orEmpty()){policy=false;revision++}
+            else PolicyEditor(selected,apps){ if(panel==Panel.RULES) close() else {policy=false;message=it;snapshot=store.cache();revision++} }
         }else if(active!=null) {
             var via by remember(active){mutableStateOf(if(active.bundle)"App Manager" else installer)}
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -199,7 +200,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE }
                                     value=withContext(Dispatchers.IO){store.installedSigner(pkg)==PUBLIC_TEST}
                                 }
                                 if(publicKey)Text("Installed with the public Android test key. Check publisher independently.",color=MaterialTheme.colorScheme.error)
-                                Text("Allowed • "+allowed.joinToString(" → "))
+                                Text("${allowed.size} eligible sources")
                                 Text("Rules • "+Policies.book.rules(pkg).joinToString {it.mode}.ifBlank {"default"})
                                 store.history(pkg).forEach {
                                     val at=it.substringBefore(" ").toLongOrNull()
@@ -374,15 +375,18 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE }
     }
 }
 
-@Composable fun SourcesAction(pkg:String,review:Boolean=false) {
+@Composable fun SourcesAction(pkg:String,review:Boolean=false,name:String="") {
     var show by remember(pkg){ mutableStateOf(false) }
-    if(show) SourceSheet(pkg){show=false}
+    if(show){
+        if(review) SourceSheet(pkg){show=false}
+        else SourceOrderDialog(setOf(pkg),name){show=false}
+    }
     if(review) {
         FilledTonalButton(onClick={show=true}) { Text("Review") }
     } else {
         Policies.epoch.collectAsState().value
         val managed=pkg in Policies.managed || Policies.book.rules(pkg).isNotEmpty()
-        val allowed=Policies.sources(pkg)
+        val allowed=Policies.configured(pkg)
         val info=when {
             allowed.isEmpty() -> "Paused"
             managed -> allowed.first()
@@ -394,7 +398,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE }
                     managed -> com.apkupdater.R.drawable.ic_managed
                     else -> com.apkupdater.R.drawable.ic_rules
                 }),
-                "$info · source rules and editions",
+                "Update sources · $name · $info",
                 modifier=Modifier.size(20.dp),tint=when {
                     allowed.isEmpty() -> MaterialTheme.colorScheme.error
                     managed -> MaterialTheme.colorScheme.primary

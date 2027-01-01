@@ -1,38 +1,35 @@
-# APKUpdater · Preview 3
+# APKUpdater · Preview 4
 
-Install the signed **APKUpdater-Tracked-preview3.apk** over either paired preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
+Install the signed **APKUpdater-Tracked-preview4.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
 
 ## Everyday use
 
-1. Open **Home → Q8B** for just the private source or use the large check button for all enabled sources. Checks open **Updates**. Stop cancels the phone request. A server transfer already in progress may finish.
-2. Open **Apps**. Tap the sliders next to an app. A shield marks a managed app. A disabled icon marks a pause or exclusion. The app name still opens Android app information. Scroll the filter chips sideways to find **Tracked**, **Restricted**, **Paused** or **Unmatched**.
-3. Choose **Rules** to edit the selected app, **GitHub asset** to follow a file or **Refresh** to recheck its private sources. The ordinary search and ignore buttons are unchanged.
-4. Open **Updates → Review**. Use **Details** for other editions, acquisition state, comparison evidence and match controls. **Sources** appears when several repositories offer a result for one app. A listing or failed transfer may appear only in Apps. Review-required files never join Update all.
-5. Choose **Download & verify** and read the package, version, signer and permission changes. Stop here to test safely. **Discard file** removes the temporary copy. **Open installer for review** hands off only after another check.
+**Apps** opens with the complete installed list. Tap **Ignored** to track an app or **Tracked** to stop its checks. Ignoring keeps its source preferences. New installs start ignored. The first upgrade carries over saved private subscriptions and profiles, explicit app rules, watched or linked repositories and previous APKUpdater install records. Earlier explicit ignores take precedence. Simply having appeared in an old update check does not establish an opt-in. Review the Tracked filter after upgrading.
+
+1. Type part of an app name or package. Choose **Tracked** or **Ignored**. Open **Filters** to combine System or User with Disabled, Store, source and policy. Store refers to installation via Play or Amazon. Source refers to permitted providers, including configured preferences on ignored apps. **All** clears the filters. **Reset** also clears search and selection. Sorting is separate.
+2. Tap **Select**, then individual apps or **Select all**. This covers all current matches, including off-screen results. Changing search or filters clears the selection. **Track**, **Ignore** and **Sources** act on selected matches only. Bulk source changes do not start tracking.
+3. Tap the sliders or shield beside an app for **Update sources**. Drag a handle or use arrows. Every source keeps its place even when switched off. The first enabled source has the highest priority among compatible matches. Switches update the draft immediately. **Reset** discards pending edits, **Use defaults** restores inherited source choices and **Save** applies the draft. Existing match decisions are separate.
+4. Open **Details** for editions, single-app **Refresh**, pause, GitHub assets and matching. A missing profile or subscription requires setup. Enabling a provider cannot create a publisher mapping.
+5. Open **Home → Q8B** or use the large check button for all enabled sources. Stop cancels the phone request. A server transfer in progress may finish. Open **Updates → Review** for comparison evidence and alternatives. Review-required files never join Update all.
+6. Choose **Download & verify** to inspect package, version, signer and permissions. **Discard file** removes the temporary copy. **Open installer for review** hands off only after another check.
 
 ## Settings
 
-- **Sources → Q8B** turns the source on or off. The existing store sources work independently. **Pairing and GitHub assets** contains the authenticated connection check and subscriptions. See the [Debian guide](backend/README.md) for initial setup. The paired client only accepts a pinned server on a Tailscale address.
-- **Update Checks → Q8B checks** controls participation in the existing schedule. It creates no additional polling service.
+- **Sources → Source priority** sets the global order and provider switches. Turning on a globally disabled provider from an app requires confirmation and can enable it for other tracked apps whose policies allow it. Cancelling leaves it off. An exclusive edition needs confirmation before it is cleared.
+- **Sources → Q8B** controls the optional private repository. **Pairing and GitHub assets** contains the connection check and subscriptions. See the [Debian guide](backend/README.md) for initial setup. The client requires a pinned Tailscale server.
+- **Update Checks → Q8B checks** controls participation in the existing schedule. No extra polling service is installed.
 - **Installation → Verified APK installer** sets the default for reviewed files.
-- **Backup and tools → Source policies** provides bulk editing, priority, groups, private export and recovery. To import, review selected groups and conflicts before applying. Merge preserves unrelated entries. Replace removes omitted rules.
+- **Backup and tools → Source policies** manages named groups, individual overrides, bulk editing, private import/export and undo. Select groups and review conflicts before applying. Merge preserves unrelated entries. Replace removes omitted rules. HMA templates provide membership only. Uninstalled entries remain dormant.
 
-## Policies
+## Restrictions and recovery
 
-Open **Source policies → + Create group**, type a name, choose eligibility, search by application name or exact package, select members and save. Select all operates on the filtered set. Edit a group to rename, duplicate or delete it. **Select apps · bulk override** writes the chosen rule to the selected apps. Existing per-app rules can be edited individually.
+You decide which sources to use. Groups are editable defaults. If several groups disagree, the source starts off. Enable it on a single app and save to override that source alone. This leaves other group members unchanged. **Use defaults** removes the app's source and ordering overrides. Changing the order never enables anything.
 
-- **inherit** adds no eligibility constraint. Existing tracked subscriptions have a protective default that excludes ordinary stores.
-- **standard** allows ordinary APKUpdater providers subject to the global repository switches.
-- **modified** permits private mod feeds and your explicitly tracked direct assets.
-- **developer** permits configured projects and your explicit direct assets. You are responsible for choosing a genuine developer or intended fork.
-- **selected** permits only checked providers. An empty selection blocks all.
-- **no-play** excludes Play. **paused** blocks all providers. The card's **Pause** switch is an independent hold.
+Older developer-only, modified-only and no-Play choices persist until you change them. A group can be renamed, duplicated, edited or deleted. A private feed can only check apps with matching profiles or subscriptions. Paused apps need **Resume** in Details. A failed transfer never enables a substitute.
 
-All matching restrictions apply together. A denial wins over a preference or an app override. A missing feed never adds another provider. Provider order is configurable globally, per group and per app. Tap a provider to move it first. For ordinary Update all, an explicit store preference comes before previous installation provenance.
+Saved decisions are enforced locally. A paired enabled client coalesces edits and sends policy changes without starting a catalogue scan. If interrupted, the next private check synchronises before acquiring files. The server receives relevant private rules, not an export of all installed apps. Google Play exclusions apply inside APKUpdater. The independent Play Store has its own update controls.
 
-Local restrictions survive loss of connectivity, removal of an asset and forgetting the private server. To release a retained package back to ordinary stores, explicitly apply **standard** and check any other restrictions. These controls apply inside this preview only. Other updaters, Android and the Google Play Store keep their own settings.
-
-**Export** writes private schema 2 policy JSON. It contains group membership, priority, app rules and match decisions. Keep it private. Pairing credentials, tracked links, card pauses, skip history and installed files are separate. HMA template imports read membership only, deduplicate exact names and retain missing packages as dormant entries. Review selected groups before applying. No HMA configuration is edited. **Replace all** removes omitted rules. **Undo** restores the preceding saved policy set.
+**Export** writes private schema 2 policy JSON containing groups, priority, per-app rules and match decisions. Keep it private. The main settings backup covers tracking choices and store switches separately. Pairing and credentials stay on your device.
 
 ## Sources and matching
 

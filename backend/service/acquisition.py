@@ -82,17 +82,21 @@ def listing(p):
     )
 
 
-def browser(item, index):
+def browser(item, index, elapsed=0):
+    # Leave time for static verification inside the 330 second command limit.
+    limit = min(260, 285 - int(elapsed))
+    if limit < 30:
+        return "Browser deferred · refresh this app"
     python = CONFIG.get("browserPython")
     if not python:
         return "Browser unavailable · configure Playwright or open Source and import"
     result = sp.run(
         [python, "-IB", str(HERE / "browser.py")],
-        input=json.dumps(dict(item, index=index)),
+        input=json.dumps(dict(item, index=index, transferLimit=limit)),
         text=True,
         cwd=CACHE,
         capture_output=True,
-        timeout=190,
+        timeout=limit + 5,
     )
     if result.returncode:
         if result.returncode == -14:

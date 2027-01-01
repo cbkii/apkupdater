@@ -1,4 +1,4 @@
-# APKUpdater service 3.0.0
+# APKUpdater service 3.0.1
 
 The Debian companion is optional. A restricted SSH command starts a process for each request. There is no daemon, new listener, cron job, inbound HTTP, password exchange or shared Telegram login. One service account serves one policy owner. The package contains no profiles, signing material, downloads or channel IDs. The architecture-independent package targets Debian 13 with Python 3.11 or later and native Android build tools.
 
@@ -7,10 +7,12 @@ The Debian companion is optional. A restricted SSH command starts a process for 
 Check the release hashes first. On the Debian host run
 
 ```sh
-sudo apt install ./apkupdater-service_3.0.0_all.deb
+sudo apt install ./apkupdater-service_3.0.1_all.deb
 apkupdater-service init
 apkupdater-service doctor
 ```
+
+Browser navigation is limited to 185 seconds. One approved download can continue for up to 260 seconds total, with time reserved for verification.
 
 Use the intended unprivileged SSH account for all commands except package installation. Its data stays in `~/.local/share/apkupdater` with mode 0700. Keep `config.json` private with mode 0600. Begin with the generated empty configuration. Asset subscriptions entered on Android work without a server app list. For other sources, add entries to the apps object. The following identifiers are fictional.
 

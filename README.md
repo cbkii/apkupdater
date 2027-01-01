@@ -1,6 +1,8 @@
 # APKUpdater [![](https://github.com/rumboalla/apkupdater/workflows/Android%20Build/badge.svg)](https://github.com/rumboalla/apkupdater/actions?query=workflow%3A%22Android+Build%22)
 
-## Native preview
+## Native preview 4
+
+Start in **Apps**. All installed packages are visible, and tracking is opt-in. Select matching apps in bulk or open one app’s source list to reorder and toggle providers. The optional private repository shares the same local eligibility checks as the rest of the app.
 
 The optional Q8B source uses the existing Home tiles, Apps, Updates and Settings. It supports owner-approved release feeds, rolling GitHub APK assets, local source restrictions, review of same-version replacements and a private Debian companion. Ordinary sources work without pairing. The preview uses a separate package from upstream APKUpdater and upgrades the earlier paired previews in place.
 

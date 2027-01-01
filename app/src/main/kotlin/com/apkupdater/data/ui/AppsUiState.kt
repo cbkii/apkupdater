@@ -3,22 +3,11 @@ package com.apkupdater.data.ui
 
 sealed class AppsUiState {
 
-	data class Loading(
-		val excludeSystem: Boolean,
-		val excludeAppStore: Boolean,
-		val excludeDisabled: Boolean
-	): AppsUiState()
+	data object Loading: AppsUiState()
+    data object Error: AppsUiState()
+    data class Success(val apps:List<AppInstalled>):AppsUiState()
 
-	data object Error : AppsUiState()
-
-	data class Success(
-		val apps: List<AppInstalled>,
-		val excludeSystem: Boolean,
-		val excludeAppStore: Boolean,
-		val excludeDisabled: Boolean
-	): AppsUiState()
-
-	inline fun onLoading(block: (Loading) -> Unit): AppsUiState {
+    inline fun onLoading(block: (Loading) -> Unit): AppsUiState {
 		if (this is Loading) block(this)
 		return this
 	}

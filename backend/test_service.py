@@ -28,6 +28,21 @@ class Tests(unittest.TestCase):
     def sync(self, base=""):
         return p.accept(dict(schema=2, items={pkg: self.row}, base=base))
 
+    def test_slow_transfer_budget(self):
+        with patch.dict(acquisition.CONFIG, browserPython="python3"), patch.object(
+            acquisition.sp, "run"
+        ) as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = "a" * 64
+            for elapsed, expected in ((0, 260), (75, 210)):
+                self.assertEqual(acquisition.browser({}, 0, elapsed), "a" * 64)
+                opts = run.call_args.kwargs
+                self.assertEqual(json.loads(opts["input"])["transferLimit"], expected)
+                self.assertEqual(opts["timeout"], expected + 5)
+                self.assertLess(elapsed + opts["timeout"], 330)
+            self.assertIn("deferred", acquisition.browser({}, 0, 280))
+            self.assertEqual(run.call_count, 2)
+
     def test_roll(self):
         url = "https://api.github.com/repos/example/releases/releases/tags/all"
         file = dict(

@@ -29,6 +29,7 @@ class App : Application(), ImageLoaderFactory, KoinComponent {
 			androidContext(this@App)
 			modules(mainModule)
 		}
+        Policies.configure(this,get())
 	}
 
 	override fun newImageLoader() = ImageLoader

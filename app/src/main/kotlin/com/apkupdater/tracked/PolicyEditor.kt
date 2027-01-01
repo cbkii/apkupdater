@@ -24,13 +24,6 @@ import kotlinx.coroutines.*
     }
 }
 
-@Composable private fun OrderEditor(initial:List<String>,changed:(List<String>)->Unit) {
-    val list=(initial+providers).distinct()
-    Text("Priority · tap to move first. Store choices apply to Update all. Restrictions always win.")
-    list.forEachIndexed { i,v -> TextButton(onClick={changed(listOf(v)+(initial-v))},contentPadding=PaddingValues(2.dp)) { Text("${i+1}  $v ↑") } }
-    TextButton(onClick={changed(emptyList())}) {Text("Use inherited order")}
-}
-
 @Composable fun PolicyEditor(selected:String, apps:List<Pair<String,String>>,done:(String)->Unit) {
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
@@ -76,7 +69,7 @@ import kotlinx.coroutines.*
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
         Text("Source policies",style=MaterialTheme.typography.headlineSmall)
-        Text("All group restrictions apply together. A preference cannot override an exclusion.")
+        Text("Groups set defaults. You can change any source for one app in Apps.")
         Text(feedback,color=MaterialTheme.colorScheme.primary)
         val imported=incoming
         if(imported!=null){
@@ -104,7 +97,7 @@ import kotlinx.coroutines.*
                 if(old!=null)Button(onClick={save(old)}){Text("Restore previous ${old.groups.size} groups and ${old.apps.size} overrides")}
                 else Text("No prior edit")
             }
-            TextButton(onClick={edit="global";rule=Rule(order=book.order)}){Text("Global source priority")}
+            TextButton(onClick={edit="global"}){Text("Global sources")}
             TextButton(onClick={edit="group"}){Text("+ Create group")}
             TextButton(onClick={edit="apps"}){Text("Select apps · bulk override")}
             book.groups.forEach { (n,g) ->
@@ -114,31 +107,22 @@ import kotlinx.coroutines.*
             }
             Text("Overrides · ${book.apps.size}")
             book.apps.forEach { (pkg,r)->
-                TextButton(onClick={edit="apps";members=setOf(pkg);rule=r}){Text("${installed[pkg] ?: pkg} · ${r.mode}")}
+                TextButton(onClick={edit="single";members=setOf(pkg);rule=r}){Text("${installed[pkg] ?: pkg} · ${r.mode}")}
             }
         } else {
-            if(edit=="global"){
-                OrderEditor(rule.order){rule=rule.copy(order=it)}
-                Button(onClick={save(book.copy(order=rule.order))}){Text("Save priority")}
+            if(edit=="global" || edit=="single"){
+                SourceOrderDialog(if(edit=="global")emptySet() else members,installed[members.firstOrNull()].orEmpty()){edit="";book=Policies.book;members=emptySet();rule=Rule()}
             } else {
-                if(edit=="group") OutlinedTextField(title,{title=it},label={Text("Group name")},singleLine=true)
-                Choices(modes,rule.mode,"Eligibility"){rule=rule.copy(mode=it)}
-                Text("Developer uses configured project and direct links. Modified uses mod feeds and your direct links. Selected starts with no sources.")
-                if(rule.mode=="selected")providers.forEach {s->
-                    TextButton(onClick={rule=rule.copy(allow=if(s in rule.allow)rule.allow-s else rule.allow+s)}){Text((if(s in rule.allow)"✓ " else "○ ")+s)}
-                }
-                Choices(listOf("Keep exclusions","Exclude Play","Clear exclusions"),if("Play" in rule.deny)"Exclude Play" else "Keep exclusions","Restrictions"){
-                    rule=when(it){"Exclude Play"->rule.copy(deny=rule.deny+"Play");"Clear exclusions"->rule.copy(deny=emptySet());else->rule}
-                }
-                var priority by remember {mutableStateOf(false)}
-                TextButton(onClick={priority=!priority}){Text("Priority · "+rule.order.joinToString(" → ").ifEmpty {"inherited"})}
-                if(priority)OrderEditor(rule.order){rule=rule.copy(order=it)}
-                if(rule.favourite.isNotEmpty() || rule.exclusive.isNotEmpty() || rule.ignore.isNotEmpty()){
-                    fun label(value:String)=value.split("|").filter(String::isNotEmpty).joinToString(" · ")
-                    if(rule.favourite.isNotEmpty())Text("Preferred · "+label(rule.favourite))
-                    if(rule.exclusive.isNotEmpty())Text("Only · "+label(rule.exclusive))
-                    if(rule.ignore.isNotEmpty())Text("${rule.ignore.size} ignored")
-                    TextButton(onClick={rule=rule.copy(favourite="",exclusive="",ignore=emptySet())}){Text("Clear match decisions")}
+                if(edit=="group") {
+                    OutlinedTextField(title,{title=it},label={Text("Group name")},singleLine=true)
+                    var controls by remember {mutableStateOf(false)}
+                    TextButton(onClick={controls=!controls}){Text(if(controls)"Done ordering" else "Group sources")}
+                    if(controls){
+                        val current=Book(apps=mapOf("group" to rule))
+                        val active=current.sources("group")
+                        PriorityList(active,current.priority("group"),{""},move={s,n->rule=rule.copy(order=orderMove(current.priority("group"),s,n))},
+                            toggle={s,on->rule=current.withSwitch("group",s,on,false).apps.getValue("group")})
+                    }
                 }
                 OutlinedTextField(query,{query=it;page=0},label={Text("Search installed or enter package")},singleLine=true)
                 val hits=remember(query,apps,book){
@@ -154,12 +138,12 @@ import kotlinx.coroutines.*
                 }
                 hits.drop(page*8).take(8).forEach {p->
                     TextButton(onClick={members=if(p in members)members-p else members+p}) {
-                        Text((if(p in members)"✓ " else "○ ")+(installed[p]?:"Absent")+" · $p\n"+Policies.sources(p).joinToString().ifBlank {"Paused"})
+                        Text((if(p in members)"✓ " else "○ ")+(installed[p]?:"Absent")+" · $p")
                     }
                 }
                 if(edit=="apps"){
-                    Button(enabled=members.isNotEmpty(),onClick={save(book.copy(apps=book.apps+members.associateWith{rule}))}){Text(if(members.size==1)"Apply to this app" else "Apply to ${members.size} apps")}
-                    TextButton(onClick={save(book.copy(apps=book.apps-members))}){Text("Remove selected overrides")}
+                    Button(enabled=members.isNotEmpty(),onClick={edit="single"}){Text(if(members.size==1)"Apply to this app" else "Apply to ${members.size} apps")}
+
                 }else {
                     val valid=title.isNotBlank() && (title==group || title !in book.groups)
                     Button(enabled=valid,onClick={save(book.copy(groups=(book.groups-group)+(title to Group(members,rule))))}){Text("Save group · ${members.size} apps")}

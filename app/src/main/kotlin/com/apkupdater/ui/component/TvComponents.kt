@@ -499,37 +499,31 @@ fun TvFocusCard(
 
 @Composable
 fun TvInstalledItem(
-	app: AppInstalled,
-	onIgnore: (String) -> Unit = {},
-	onOpenInfo: (String) -> Unit = {},
-	onFindUpdates: (AppInstalled) -> Unit = {}
-) = TvFocusCard(
-	Modifier.alpha(if (app.ignored) 0.5f else 1f)
-) {
-	// Always compact, whatever the setting says, and the button shares the row rather than
-	// claiming one of its own — that row costs about 50 dp, which on this tab is most of the
-	// card. Nothing is lost by it: this list has one action and no changelog, and TvCommonItem
-	// keeps the package name in its scrolling row, so the name, the package and the version all fit.
-	Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-		// Touch only, for the same reason as the update cards: clickable is focusable on a
-		// D-pad but not on a finger, and on a television it would add a stop with no highlight.
-		val tappable = !LocalContext.current.isAndroidTv()
-		Box(
-			Modifier
-				.weight(1f)
-				.then(if (tappable) Modifier.clickable { onOpenInfo(app.packageName) } else Modifier)
-		) {
-			TvCommonItem(
-				app.packageName, app.name, app.version,
-				// Our own record outranks the system's installer field: for anything this app
-				// installed, that field says only "APKUpdater".
-				installer = app.installedFrom.ifEmpty { installerLabel(app.installer) }
-			)
-		}
-		com.apkupdater.tracked.SourcesAction(app.packageName)
-        FindUpdatesButton(app, onFindUpdates)
-		IgnoreAppButton(app, onIgnore, Modifier.padding(end = 4.dp))
-	}
+    app:AppInstalled,
+    onIgnore:(String)->Unit={},
+    onOpenInfo:(String)->Unit={},
+    onFindUpdates:(AppInstalled)->Unit={},
+    selected:Boolean?=null,
+    onSelect:()->Unit={}
+) = TvFocusCard(Modifier) {
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+        if(selected!=null) androidx.compose.material3.Checkbox(selected,{onSelect()})
+        Box(Modifier.weight(1f).clickable {
+            if(selected!=null)onSelect() else onOpenInfo(app.packageName)
+        }){
+            TvCommonItem(app.packageName,app.name,app.version,
+                installer=app.installedFrom.ifEmpty {installerLabel(app.installer)})
+        }
+        if(selected==null){
+            com.apkupdater.tracked.SourcesAction(app.packageName,name=app.name)
+            if(!app.ignored)FindUpdatesButton(app,onFindUpdates)
+            androidx.compose.material3.TextButton(onClick={onIgnore(app.packageName)},
+                contentPadding=androidx.compose.foundation.layout.PaddingValues(horizontal=6.dp)){
+                Text(if(app.ignored)"Ignored" else "Tracked",
+                    color=if(app.ignored)MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
 }
 
 @Composable
@@ -702,38 +696,6 @@ private fun FindUpdatesButton(app: AppInstalled, onFindUpdates: (AppInstalled) -
 			)
 		) {
 			Icon(Icons.Outlined.Search, contentDescription = label)
-		}
-	}
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun IgnoreAppButton(
-	app: AppInstalled,
-	onIgnore: (String) -> Unit,
-	modifier: Modifier = Modifier
-) {
-	val interaction = remember { MutableInteractionSource() }
-	val focused by interaction.collectIsFocusedAsState()
-	val label = stringResource(if (app.ignored) R.string.unignore_cd else R.string.ignore_cd)
-	TooltipBox(
-		positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-		tooltip = { PlainTooltip { Text(label) } },
-		state = rememberTooltipState()
-	) {
-		IconButton(
-			onClick = { onIgnore(app.packageName) },
-			interactionSource = interaction,
-			modifier = modifier,
-			colors = IconButtonDefaults.iconButtonColors(
-				containerColor = if (focused) MaterialTheme.colorScheme.primary else Color.Transparent,
-				contentColor = if (focused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-			)
-		) {
-			Icon(
-				if (app.ignored) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-				contentDescription = label
-			)
 		}
 	}
 }

@@ -126,7 +126,8 @@ class GitLabRepository(
         val checks = mutableListOf<Flow<List<AppUpdate>>>()
 
         loadAllApps().forEach { app ->
-            if (app.repo.contains(text, true) || app.user.contains(text, true) || app.packageName.contains(text, true)) {
+            if (com.apkupdater.tracked.Policies.allows(app.packageName,"GitLab") &&
+                (app.repo.contains(text, true) || app.user.contains(text, true) || app.packageName.contains(text, true))) {
                 checks.add(checkApp(null, app.user, app.repo, app.packageName, "?", null, app.releaseInclude, app.releaseExclude, tally))
             }
         }

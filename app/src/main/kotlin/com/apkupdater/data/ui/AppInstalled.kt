@@ -19,7 +19,8 @@ data class AppInstalled(
 	/** Package that installed it, "" when nothing claims it — i.e. sideloaded. */
 	val installer: String = "",
 	/** Source.name this app installed it from, "" if it never did. Outranks [installer]. */
-	val installedFrom: String = ""
+	val installedFrom: String = "",
+    val system:Boolean=false, val disabled:Boolean=false
 )
 
 fun List<AppInstalled>.getApp(packageName: String) = find { packageName == it.packageName }

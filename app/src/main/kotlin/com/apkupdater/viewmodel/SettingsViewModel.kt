@@ -121,35 +121,35 @@ class SettingsViewModel(
 	fun getUseSafeStores() = prefs.useSafeStores.get()
 	fun setUseSafeStores(b: Boolean) = prefs.useSafeStores.put(b)
 	fun getUseApkMirror() = prefs.useApkMirror.get()
-	fun setUseApkMirror(b: Boolean) = prefs.useApkMirror.put(b)
+	fun setUseApkMirror(b: Boolean) { prefs.useApkMirror.put(b); com.apkupdater.tracked.Policies.storeChanges() }
 	fun getApkMirrorDirect() = prefs.apkMirrorDirect.get()
 	fun setApkMirrorDirect(b: Boolean) = prefs.apkMirrorDirect.put(b)
 	fun getUseFdroid() = prefs.useFdroid.get()
-	fun setUseFdroid(b: Boolean) = prefs.useFdroid.put(b)
+	fun setUseFdroid(b: Boolean) { prefs.useFdroid.put(b); com.apkupdater.tracked.Policies.storeChanges() }
 	fun getUseIzzy() = prefs.useIzzy.get()
-	fun setUseIzzy(b: Boolean) = prefs.useIzzy.put(b)
+	fun setUseIzzy(b: Boolean) { prefs.useIzzy.put(b); com.apkupdater.tracked.Policies.storeChanges() }
 	fun getUseGitHub() = prefs.useGitHub.get()
-	fun setUseGitHub(b: Boolean) = prefs.useGitHub.put(b)
+	fun setUseGitHub(b: Boolean) { prefs.useGitHub.put(b); com.apkupdater.tracked.Policies.storeChanges() }
 	fun getGitHubToken() = prefs.githubToken.get()
 	fun setGitHubToken(token: String) = prefs.githubToken.put(token.trim())
 	val releases get() = appsRepository.releases
     fun getUseGitLab() = prefs.useGitLab.get()
-	fun setUseGitLab(b: Boolean) = prefs.useGitLab.put(b)
+	fun setUseGitLab(b: Boolean) { prefs.useGitLab.put(b); com.apkupdater.tracked.Policies.storeChanges() }
 	fun getUseAptoide() = prefs.useAptoide.get()
-	fun setUseAptoide(b: Boolean) = prefs.useAptoide.put(b)
+	fun setUseAptoide(b: Boolean) { prefs.useAptoide.put(b); com.apkupdater.tracked.Policies.storeChanges() }
 	fun getUseApkPure() = prefs.useApkPure.get()
-	fun setUseApkPure(b: Boolean) = prefs.useApkPure.put(b)
+	fun setUseApkPure(b: Boolean) { prefs.useApkPure.put(b); com.apkupdater.tracked.Policies.storeChanges() }
 	fun getUsePlay() = prefs.usePlay.get()
-	fun setUsePlay(b: Boolean) = prefs.usePlay.put(b)
+	fun setUsePlay(b: Boolean) { prefs.usePlay.put(b); com.apkupdater.tracked.Policies.storeChanges() }
 	fun getPlayDirectCheckIn() = prefs.playDirectCheckIn.get()
 	fun setPlayDirectCheckIn(b: Boolean) {
 		prefs.playDirectCheckIn.put(b)
 		playClientProvider.onModeChanged()
 	}
 	fun getUseRuStore() = prefs.useRuStore.get()
-	fun setUseAppGallery(b: Boolean) = prefs.useAppGallery.put(b)
+	fun setUseAppGallery(b: Boolean) { prefs.useAppGallery.put(b); com.apkupdater.tracked.Policies.storeChanges() }
 	fun getUseAppGallery() = prefs.useAppGallery.get()
-	fun setUseRuStore(b: Boolean) = prefs.useRuStore.put(b)
+	fun setUseRuStore(b: Boolean) { prefs.useRuStore.put(b); com.apkupdater.tracked.Policies.storeChanges() }
 
 	fun getRuStoreDevicePool() = prefs.ruStoreDevicePool.get()
 
@@ -577,7 +577,7 @@ class SettingsViewModel(
 			addProperty("cleanUpAfterInstall", prefs.cleanUpAfterInstall.get())
 			addProperty("notifyOnInstall", prefs.notifyOnInstall.get())
 			addProperty("githubToken", prefs.githubToken.get())
-			add("ignoredApps", gson.toJsonTree(prefs.ignoredApps.get()))
+			add("trackedApps4", gson.toJsonTree(com.apkupdater.tracked.Policies.following))
 			add("sourceOrder", gson.toJsonTree(prefs.sourceOrder.get()))
 			addProperty("searchAllSources", prefs.searchAllSources.get())
 			add("customGitRepos", gson.toJsonTree(prefs.customGitRepos.get()))
@@ -634,7 +634,15 @@ class SettingsViewModel(
 		obj.get("cleanUpAfterInstall")?.asBoolean?.let { prefs.cleanUpAfterInstall.put(it) }
 		obj.get("notifyOnInstall")?.asBoolean?.let { prefs.notifyOnInstall.put(it) }
 		obj.get("githubToken")?.asString?.let { prefs.githubToken.put(it) }
-		obj.get("ignoredApps")?.let {
+		com.apkupdater.tracked.Policies.storeChanges()
+        obj.get("trackedApps4")?.let {
+            val wanted=gson.fromJson(it,Array<String>::class.java).toSet()
+            val policies=com.apkupdater.tracked.Policies
+            policies.track(policies.installed-wanted,false)
+            policies.track(wanted,true)
+        }
+        obj.get("ignoredApps")?.let {
+            com.apkupdater.tracked.Policies.track(gson.fromJson(it,Array<String>::class.java).toSet(),false)
 			prefs.ignoredApps.put(gson.fromJson(it, Array<String>::class.java).toList())
 		}
 		obj.get("searchAllSources")?.asBoolean?.let { prefs.searchAllSources.put(it) }

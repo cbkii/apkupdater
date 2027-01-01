@@ -307,7 +307,16 @@ fun Settings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = Padding
 }
 
 @Composable
-fun SourcesSettings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = PaddingValues(bottom = 8.dp)) {
+fun SourcesSettings(viewModel: SettingsViewModel) {
+    var editor by remember { mutableStateOf(false) }
+    if(editor)com.apkupdater.tracked.SourceOrderDialog(emptySet(),""){editor=false}
+    val epoch=com.apkupdater.tracked.Policies.epoch.collectAsStateWithLifecycle().value
+    LazyColumn(contentPadding = PaddingValues(bottom = 8.dp)) {
+    item { SettingsGroup {
+        row("sourceOrder"){
+            SettingsCategory("Source priority","Order and enable update sources",R.drawable.ic_rules){ editor=true }
+        }
+    } }
     item {
         var visible by remember { mutableStateOf(false) }
         SettingsGroup {
@@ -322,7 +331,7 @@ fun SourcesSettings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = 
         }
         if(visible) com.apkupdater.tracked.SourceSheet(panel=com.apkupdater.tracked.Panel.SOURCES){ visible=false }
     }
-	item {
+	item(key="providers-$epoch") {
 		// Every sub-screen puts the D-pad on its first row as it opens. Until build 179 only the
 		// front page did, so on a TV focus stayed on the bottom bar and DOWN did nothing.
 		val firstRowFocus = remember { FocusRequester() }
@@ -463,6 +472,7 @@ fun SourcesSettings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = 
 			}
 		}
 	}
+    }
 }
 
 @Composable
