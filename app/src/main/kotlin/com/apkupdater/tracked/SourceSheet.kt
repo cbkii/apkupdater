@@ -28,17 +28,17 @@ import java.util.Date
 
 enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COMPARE, DEVICE }
 
-@Composable fun SourceSheet(selected:String="", panel:Panel=Panel.DETAILS, incoming:Uri?=null, find:(()->Unit)?=null, serverCheck:(()->Unit)?=null, schedule:(()->Unit)?=null, checkOne:(suspend (String)->String)?=null,seeUpdates:(()->Unit)?=null,updates:com.apkupdater.viewmodel.UpdatesViewModel?=null,close:()->Unit) {
+@Composable fun SourceSheet(selected:String="", panel:Panel=Panel.DETAILS, incoming:Uri?=null, find:(()->Unit)?=null, serverCheck:(()->Unit)?=null, schedule:(()->Unit)?=null, checkOne:(suspend (String)->String)?=null,seeUpdates:(()->Unit)?=null,updates:com.apkupdater.viewmodel.UpdatesViewModel?=null, requested:Offer?=null, highlighted:String?=null,close:()->Unit) {
     val context=LocalContext.current
     androidx.compose.ui.window.Dialog(onDismissRequest=close,
         properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
         Surface(Modifier.fillMaxSize()) {
-            Details(remember { Tracked(context) },selected,panel,incoming,find,serverCheck,schedule,checkOne,seeUpdates,updates,close)
+            Details(remember { Tracked(context) },selected,panel,incoming,find,serverCheck,schedule,checkOne,seeUpdates,updates,requested,highlighted,close)
         }
     }
 }
 
-@Composable private fun Details(store:Tracked,selected:String,panel:Panel,incoming:Uri?,find:(()->Unit)?,serverCheck:(()->Unit)?,schedule:(()->Unit)?,checkOne:(suspend (String)->String)?,seeUpdates:(()->Unit)?,updates:com.apkupdater.viewmodel.UpdatesViewModel?,close:()->Unit) {
+@Composable private fun Details(store:Tracked,selected:String,panel:Panel,incoming:Uri?,find:(()->Unit)?,serverCheck:(()->Unit)?,schedule:(()->Unit)?,checkOne:(suspend (String)->String)?,seeUpdates:(()->Unit)?,updates:com.apkupdater.viewmodel.UpdatesViewModel?,requested:Offer?,highlighted:String?,close:()->Unit) {
 
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
@@ -51,6 +51,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
     val prefs=remember {context.getSharedPreferences("tracked",Context.MODE_PRIVATE)}
     var snapshot by remember { mutableStateOf(store.cache()) }
     var message by remember { mutableStateOf("") }
+    var handoffSite by remember { mutableStateOf<Offer?>(null) }
     var task by remember { mutableStateOf<Job?>(null) }
     var observing by remember { mutableStateOf<InstallAttempt?>(null) }
     var confirmedChoice by remember {mutableStateOf<Offer?>(null)}
@@ -95,20 +96,34 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
         revision++
     }
     fun downloadFile(listed:Offer)=job("Preparing ${listed.sourceTitle}…"){
-        var o=listed
-        if(!listed.actionable){
+        val current = store.cache()?.items.orEmpty().singleOrNull { it.key == listed.key }
+        if (current == null || !current.sameFileAs(listed) || !store.canSend(current) ||
+            current.packageConflict || current.stage in setOf("monitor","empty") || store.installed(current.pkg) == null)
+            throw ImportError("This release changed or is no longer available. Check the app again.")
+        var o=current
+        if(!current.actionable){
             if(!store.canSend(listed))throw ImportError("Check tracking and source settings.")
             message="Finding the file on ${listed.sourceTitle}…"
             val web=listed.provider=="RockMods"
-            val checked=runInterruptible(Dispatchers.IO){store.refresh(only=listed.pkg,rockOnly=web)}
+            val checked=runInterruptible(Dispatchers.IO){store.refresh(only=listed.pkg,rockOnly=web,postKey=listed.channel?.requestKey.orEmpty())}
             snapshot=checked
             revision++
+            if((web || !listed.channel?.requestKey.isNullOrBlank()) && checked.problems.isNotEmpty())throw ImportError(checked.problems.first())
             val match=store.ranked(checked.items.filter{it.pkg==listed.pkg}).singleOrNull{
                 it.provider==listed.provider && it.label==listed.label && it.origin==listed.origin
             }?:throw ImportError("Listing changed. Choose the file from the refreshed results.")
+            if(match.needsSiteCheck || match.packageConflict){
+                if(!listed.matchesResolved(match) || !store.canSend(match))
+                    throw ImportError("The listing changed. Choose the refreshed release.")
+                if(match.webPage.startsWith("https://")){
+                    handoffSite=match
+                    message=""
+                } else message="The publisher lists another package."
+                return@job
+            }
             if(!match.actionable)throw ImportError(match.issue.ifBlank{"No verified file yet. Open the source or import a download."})
-            if(listed.version.isNotBlank() && progression(listed.version,match.version)!=0)
-                throw ImportError("Version changed to ${match.version}. Check the refreshed result before downloading.")
+            if(!listed.matchesResolved(match) || !store.canSend(match))
+                throw ImportError("The file or edition changed. Choose the refreshed release again.")
             o=match
         }
         message="Downloading ${o.sourceTitle}…"
@@ -156,6 +171,21 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
             android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents","primary:Download"))
         runCatching{filePicker.launch(i)}.onFailure{message="No file picker available. Share the APK from Files."}
     }
+    handoffSite?.let { item ->
+        AlertDialog(onDismissRequest={handoffSite=null},
+            title={Text(if(item.packageConflict)"Different package" else "Finish in the browser")},
+            text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text("${item.shownVersion} · ${item.editionForDisplay}")
+                Text(item.releaseDetails)
+                Text(if(item.packageConflict)"This listing cannot update the installed app."
+                    else item.siteAdvice(System.currentTimeMillis()/1000))
+            }},
+            confirmButton={TextButton(onClick={
+                handoffSite=null
+                if(store.canSend(item))openWebsite(context,item.webPage)
+            }){Text(if(item.publicMirror!=null)"Open mirror" else "Open site")}},
+            dismissButton={TextButton(onClick={handoffSite=null}){Text("Close")}})
+    }
     LaunchedEffect(incoming){if(incoming!=null)inspect(null,incoming)}
     val handoff=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         installerChanged()
@@ -179,6 +209,15 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
     }
     LaunchedEffect(review) { if (review == null) observing = null }
     val scroll=rememberScrollState()
+    LaunchedEffect(review) { if (review != null) scroll.scrollTo(0) }
+    // A Download tap carries the exact presented offer. No request is started by Compare.
+    var handled by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(requested) {
+        if (requested != null && !handled && requested.pkg == selected && panel == Panel.COMPARE) {
+            handled = true
+            downloadFile(requested)
+        }
+    }
     if(policy && selected.isNotEmpty()){
         SourceOrderDialog(setOf(selected),runCatching {context.packageManager.getApplicationLabel(
             context.packageManager.getApplicationInfo(selected,0)).toString()}.getOrDefault(selected)){
@@ -191,6 +230,9 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
             NavigateUp(!busy, ::back)
             if(busy)CancelWork(if(observing!=null)"Stop waiting for installer" else "Cancel current operation") { task?.cancel() }
 
+            if(panel==Panel.COMPARE && selected.isNotBlank() && review==null) {
+                TextButton(enabled=!busy,onClick={policy=true;message=""}){Text("Update preferences")}
+            }
             if(selected.isNotEmpty() && review==null) TextButton(enabled=!busy,onClick={context.openAppInfo(selected)}){Text("App info")}
         }
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -339,11 +381,13 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
                 ?: rows.firstOrNull{it.issue=="Installed file"}?.editionName
             var expanded by remember{mutableStateOf(false)}
             val compare=panel==Panel.COMPARE
-            val ready=if(updates!=null){
+            val options=if(updates!=null){
                 val state by updates.state().collectAsState()
                 updates.choices.collectAsState().value
-                updates.recommended(state.updates().filter{it.packageName==pkg})
-            }else null
+                state.updates().filter{it.packageName==pkg && !it.watched && !it.isInstalled && Policies.isUpgrade(it)}
+            }else emptyList()
+            val ready=updates?.recommended(options)
+            val chosenOnce=updates?.choices?.value?.containsKey(pkg)==true
             val canCheck=checkOne!=null || (store.enabled && allowed.any{it in feeds} &&
                 (pkg in Policies.managed || store.followed().any{it.pkg==pkg}))
             val handler=androidx.compose.ui.platform.LocalUriHandler.current
@@ -381,7 +425,14 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
                     }
                     allowed.isEmpty()->Text("No sources enabled. Choose where to check in Update preferences.")
                     else -> {
-                        if(!compare && ready!=null && updates!=null){
+                        if(compare && updates!=null){
+                            Text("Compare releases",style=MaterialTheme.typography.titleMedium)
+                            if(chosenOnce) {
+                                TextButton(enabled=!busy,onClick={updates.clearChoice(pkg)}){Text("Use my usual choice")}
+                            }
+                            if(options.size>1)Note("Use once changes this update, including Update All. Prefer saves a source for next time.")
+                        }
+                        if(!compare && ready!=null){
                             Card(Modifier.fillMaxWidth()){
                                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                                     Text("${ready.version} available",style=MaterialTheme.typography.titleLarge)
@@ -397,7 +448,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
                                 }
                             }
                         }
-                        if(canCheck && !compare){
+                        if(canCheck && (!compare || checkOne!=null)){
                             val check:()->Unit={
                                 if(checkOne==null)refresh(pkg) else job("Checking $name…"){
                                     message=checkOne(pkg)
@@ -406,9 +457,13 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
                                     scroll.scrollTo(0)
                                 }
                             }
-                            if(ready==null && rows.isEmpty())
+                            if(compare)TextButton(enabled=!busy,onClick=check){Text("Check again")}
+                            else if(ready==null && rows.isEmpty())
                                 Button(enabled=!busy,onClick=check,modifier=Modifier.fillMaxWidth()){Text("Check for updates")}
                             else OutlinedButton(enabled=!busy,onClick=check,modifier=Modifier.fillMaxWidth()){Text("Check for updates")}
+                        }
+                        if(showAll && updates!=null) {
+                            NativeComparison(updates,options,ready,busy,close)
                         }
                         if(rows.isNotEmpty()){
                             val primary=rows.firstOrNull{it.issue!="Installed file" && !store.skipped(it)}
@@ -417,13 +472,20 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
                                     skip={store.skip(it);revision++},change={update(pkg,it)},only=primary.key)
                             }
                             if(!compare)TextButton(onClick={showAll=!showAll}){
-                                Text(if(showAll)"Hide release list" else "All releases & comparison (${rows.size})")
+                                Text(if(showAll)"Hide releases" else "Compare releases")
                             }
                             if(showAll)Releases(store,pkg,rows,busy,download=::downloadFile,
-                                pick=::pick,skip={store.skip(it);revision++},change={update(pkg,it)})
+                                pick=::pick,skip={store.skip(it);updates?.clearChoice(pkg);revision++},
+                                change={update(pkg,it);updates?.clearChoice(pkg)},vm=updates,options=options,
+                                selectedKey=ready?.reviewOffer?.key,highlighted=highlighted,close=close)
+                        }else if(!compare && options.size>1) {
+                            TextButton(onClick={showAll=!showAll}){Text(if(showAll)"Hide releases" else "Compare releases")}
+                        }else if(compare && options.isEmpty()){
+                            Text("No releases to compare. Check again or review your source settings.")
                         }else if(!canCheck && ready==null)Text("Link a source in Update preferences or check from Home.")
                     }
                 }
+                if(compare)return@Column
                 if(store.conflict)OutlinedButton(enabled=!busy,onClick={store.keepLocal();refresh()}){Text("Replace server rules with local choices")}
                 Text("Your choices",style=MaterialTheme.typography.titleMedium)
                 Card(onClick={policy=true;message=""},enabled=!busy,modifier=Modifier.fillMaxWidth()){

@@ -66,6 +66,9 @@ def classify(row, o, public_key, *, preferences=True):
         return "Installed"
     code = o.get("code",0)
     if not code or not row.get("code"):
+        published=o.get("version") or (o.get("listing") or {}).get("version") or (o.get("channel") or {}).get("advertisedVersion","")
+        if progression(row.get("installedName",""),published)==-1:
+            return "Downgrade"
         return "Unverified"
     version = o.get("version","")
     delta = progression(row.get("installedName",""),version)
@@ -78,6 +81,8 @@ def classify(row, o, public_key, *, preferences=True):
             or not o.get("sha") or o.get("issue") and not o["issue"].startswith("Stale")):
         return "Alternative"
     channel = o.get("channel") or {}
+    if progression(row.get("installedName",""),(o.get("listing") or {}).get("version",""))==-1:
+        return "Alternative"
     upstream = channel.get("advertisedVersion")
     if upstream and progression(upstream,version) != 0:
         return "Alternative"

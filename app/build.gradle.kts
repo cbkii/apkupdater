@@ -18,7 +18,7 @@ android {
         applicationId = "com.apkupdater" + System.getenv("BUILD_TAG").orEmpty()
         minSdk = 23
         targetSdk = 35
-        versionCode = 241
+        versionCode = 243
         versionName = if (buildNumber.isEmpty()) "3.15.7" else "0.0.$buildNumber"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -59,7 +59,7 @@ android {
         isDebuggable = false
         signingConfig = null
         applicationIdSuffix = ".tracked"
-        versionNameSuffix = "-tracked.22"
+        versionNameSuffix = "-tracked.23"
         matchingFallbacks += listOf("release")
     }
 

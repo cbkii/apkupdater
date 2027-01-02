@@ -112,10 +112,14 @@ def release_fields(text):
         hit = re.search(pattern,text,re.I)
         return hit.group(1) if hit else ""
     hashes = {s.lower() for s in re.findall(r"(?i)\bsha[\s-]*256\b[\s:=`*]*([a-f0-9]{64})\b",text)}
+    sizes={(m[1],m[2][0].upper()+("i" if len(m[2])==3 else "")+"B")
+           for m in re.finditer(r"(?i)\b(\d{1,6}(?:[.,]\d{1,3})?)\s*([MGK]i?B)\b",text)}
+    size,unit=next(iter(sizes)) if len(sizes)==1 else ("","")
     return dict(advertisedVersion=first(r"(?<![.\d])v?(\d+(?:\.\d+){2,4})\b"),
                 build=first(r"\b(?:build|b|version code)\s*[:#-]?\s*(\d+)\b") or first(r"\d+\.\d+\.\d+\s*\((\d+)\)"),
                 architectures=list(dict.fromkeys(x.lower() for x in re.findall(r"(?i)\b(?:arm64(?:-v8a)?|arm7|armeabi-v7a|universal|x86_64)\b",text))),
-                advertisedMB=first(r"\b(\d+(?:\.\d+)?)\s*(?:MB|MiB)\b"),
+                advertisedMB=size if unit in ("MB","MiB") else "",
+                sizeLabel=(size+" "+unit).strip(),
                 advertisedSha=next(iter(hashes)) if len(hashes)==1 else "",
                 ambiguousHash=len(hashes)>1)
 

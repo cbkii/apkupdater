@@ -53,7 +53,7 @@ def page_link(k, v, link):
     return (
         u.netloc == ROCK
         and u.path in (path,path+"/")
-        and url.parse_qs(u.query, keep_blank_values=True) == {"version": [v]}
+        and rock.version_query(u.query,v)
     )
 
 
@@ -309,6 +309,7 @@ def run(k, item, idx=0):
             if reason:
                 return reason
             el.click()
+        card_seen = False
         acted = set()
         last_host = ""
         last_step = time.monotonic()
@@ -336,6 +337,11 @@ def run(k, item, idx=0):
                     last_step = time.monotonic()
                 if re.search(r"(?i)page not found|file (?:was |has been )?(?:removed|deleted|not found)",body):
                     return "missing file on " + host
+                if not card_seen and not item.get("mirror") and rock.public_card(p.url):
+                    # Read the public file card before stopping at the verification boundary.
+                    card = rock.mirror_details(p.url,p.content()[:750000])
+                    print("card",json.dumps(card),flush=True)
+                    card_seen = "size" in card
                 if p.locator('iframe[src*="captcha"],iframe[src*="challenge"],input[type=password],.cf-turnstile').count():
                     return "owner verification on " + host
                 reason = obstacle(body)

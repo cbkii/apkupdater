@@ -1,6 +1,9 @@
 package com.apkupdater.tracked
 
 import android.content.Intent
+import com.apkupdater.data.ui.AppUpdate
+import com.apkupdater.viewmodel.UpdatesViewModel
+import com.apkupdater.util.formatBytes
 import android.net.Uri
 import android.content.pm.PackageManager
 import androidx.compose.foundation.*
@@ -79,18 +82,21 @@ private fun Offer.verdict(cert:String)=when{
 }
 @Composable internal fun Link(label:String,url:String){
     val c=LocalContext.current
-    if(url.startsWith("https://"))TextButton(onClick={
+    if(url.startsWith("https://"))TextButton(onClick={openWebsite(c,url)}){Text(label)}
+}
+
+internal fun openWebsite(c:android.content.Context,url:String){
+    if(url.startsWith("https://"))
         runCatching { c.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url))) }.onFailure {
             android.widget.Toast.makeText(c,"No app to open link",android.widget.Toast.LENGTH_SHORT).show()
         }
-    }){Text(label)}
 }
 
 @Composable private fun CompareTable(rows:List<Offer>,installed:String,code:Long,cert:String,base:Set<String>,baseline:Offer?){
     var only by remember {mutableStateOf(false)}
     val data=listOf(
         "Version" to (listOf(installed)+rows.map{it.version}),
-        "Edition" to (listOf(baseline?.displayEdition.orEmpty())+rows.map{it.displayEdition}),
+        "Edition" to (listOf(baseline?.editionForDisplay.orEmpty())+rows.map{it.editionForDisplay}),
         "Source" to (listOf(baseline?.sourceTitle?:"Device")+rows.map{it.sourceTitle}),
         "Publisher" to (listOf(baseline?.sourceTitle.orEmpty())+rows.map{it.channel?.original.orEmpty().ifBlank{it.sourceTitle}}),
         "Listed ABI" to (listOf(baseline?.listing?.abi.orEmpty())+rows.map{it.listing?.abi.orEmpty()}),
@@ -126,7 +132,8 @@ private fun Offer.verdict(cert:String)=when{
 }
 }
 @Composable fun Releases(store:Tracked,pkg:String,rows:List<Offer>,busy:Boolean,
-    download:(Offer)->Unit,pick:(Offer,Boolean)->Unit,skip:(Offer)->Unit,change:(Rule)->Unit,only:String?=null){
+    download:(Offer)->Unit,pick:(Offer,Boolean)->Unit,skip:(Offer)->Unit,change:(Rule)->Unit,only:String?=null,
+    vm: UpdatesViewModel?=null, options:List<AppUpdate> = emptyList(), selectedKey:String?=null, highlighted:String?=null, close:()->Unit={}){
     val pm=store.app.packageManager
     val app=remember(pkg){pm.getPackageInfo(pkg,PackageManager.GET_PERMISSIONS)}
     val permissions=app.requestedPermissions.orEmpty().toSet()
@@ -161,25 +168,37 @@ private fun Offer.verdict(cert:String)=when{
             }
         }
     }
-    rows.filter{only==null || it.key==only}.forEach{o->key(o.key){
+    val ordered=rows.filter{only==null || it.key==only}.distinctBy{it.key}.sortedBy {
+        when {
+            it.key==selectedKey || it.key==highlighted -> 0
+            states[it]==ResultKind.Installed || it.issue=="Installed file" -> 4
+            store.skipped(it) -> 3
+            states[it]==ResultKind.Upgrade -> 1
+            else -> 2
+        }
+    }
+    ordered.forEach{o->key(o.key){
         val skipped=store.skipped(o)
         val downloaded by produceState(false,o.key){value=withContext(Dispatchers.IO){store.cachedReview(o)!=null}}
         val checked=o.key in chosen
         val preferred=rule.preferredVariant==o.variantId || rule.preferredVariant.isEmpty() && Policies.rank(o)<0 && (installed?.variant.isNullOrBlank() || installed?.variant==o.variantId)
         val status=states.getValue(o)
+        val candidate=options.singleOrNull { it.reviewOffer?.sameFileAs(o)==true }
+        val signal=when {
+            status==ResultKind.Installed || o.issue=="Installed file" || skipped -> null
+            status==ResultKind.Upgrade && vm!=null && candidate==null -> ReleaseLabel(ReleaseLight.CHECK,"Recheck availability")
+            else -> installed?.let{finding(o,it,status)}
+        }
         OutlinedCard(Modifier.fillMaxWidth()){
             Column(Modifier.padding(horizontal=12.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Column(Modifier.weight(1f)){
-                        Text(listOfNotNull(if(skipped)"Skipped" else null,if(preferred)"Preferred" else null,when(status){
-                            ResultKind.Alternative->"Other release"
-                            ResultKind.Upgrade->"Update available"
-                            ResultKind.Downgrade->"Older version"
-                            ResultKind.Rebuild->"Same version"
-                            else->status.name
-                        }).joinToString(" · "),
-                            style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
-                        Text(o.version.ifBlank{"Version unknown"},style=MaterialTheme.typography.titleLarge)
+                        if(signal!=null)ReleaseSignal(signal)
+                        else Note(if(skipped)"Skipped" else if(status==ResultKind.Installed || o.issue=="Installed file")"Installed" else "Checking…")
+                        if(o.key==selectedKey)Note("Selected for update")
+                        else if(o.key==highlighted && ordered.size>1 && ordered.count{it.issue!="Installed file"}>1)Note("Shown in Updates")
+                        else if(preferred)Note("Preferred")
+                        Text(o.shownVersion,style=MaterialTheme.typography.titleLarge)
                     }
                     Row(verticalAlignment=Alignment.CenterVertically){
                         if(only==null){
@@ -228,8 +247,9 @@ private fun Offer.verdict(cert:String)=when{
                         }
                     }
                 }
-                installed?.let{otherReason(o,it,status)}?.takeIf{it!=o.issue && !it.startsWith("Different signer") && status!=ResultKind.Rebuild}?.let{Note(it)}
-                if(!o.displayEdition.equals(o.sourceTitle,true))Text(o.displayEdition,style=MaterialTheme.typography.titleSmall)
+                if(status==ResultKind.Alternative && signal?.signal!=ReleaseLight.RISK && !o.needsSiteCheck && o.code>0)
+                    installed?.let{otherReason(o,it,status)}?.takeIf{it!=o.issue && it!=signal?.label}?.let{Note(it)}
+                Text(o.editionForDisplay,style=MaterialTheme.typography.titleSmall)
                 Text(listOf(o.channel?.original.orEmpty(),o.sourceTitle).filter{it.isNotBlank()}.distinct().joinToString(" via "),style=MaterialTheme.typography.bodyMedium)
                 Note(o.releaseDetails)
                 o.listing?.let { info->
@@ -237,21 +257,39 @@ private fun Offer.verdict(cert:String)=when{
                 }
                 if(o.issue.contains("Different edition"))Note("This edition differs from the installed one. Download to check signing and compatibility.")
                 val verdict=o.verdict(cert)
-                Text(verdict,color=if(verdict.startsWith("High"))MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                    style=MaterialTheme.typography.labelLarge)
-                if(o.issue.isNotBlank() && o.issue!="Installed file" && !o.issue.startsWith("listing · Different edition"))
+                if(o.packageConflict)Note("The listed package does not match this app. Check the source mapping.")
+                else if(status==ResultKind.Downgrade)Note("Older than installed. Manual review only. Android may refuse a downgrade.")
+                else if(signal?.signal==ReleaseLight.RISK)Note("Android may refuse an in-place update.")
+                else if(verdict!="Not verified" && signal?.signal!=ReleaseLight.READY)Note(verdict)
+                if(o.needsSiteCheck && !o.packageConflict && !skipped && store.canSend(o)){
+                    Note(o.siteAdvice(System.currentTimeMillis()/1000))
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        val context=LocalContext.current
+                        Button(enabled=!busy,onClick={openWebsite(context,o.webPage)},modifier=Modifier.weight(1f)){
+                            Text(if(o.publicMirror!=null)"Open mirror" else "Open site")
+                        }
+                        OutlinedButton(enabled=!busy,onClick={pick(o,false)},modifier=Modifier.weight(1f)){Text("Import APK")}
+                    }
+                }
+                else if(!o.packageConflict && o.issue.isNotBlank() && o.issue!="Installed file" && !o.issue.startsWith("listing · Different edition"))
                     Note(if(o.issue.startsWith("Stale")) "Cached listing · recheck before use" else o.issue)
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    if(status!=ResultKind.Installed && o.issue!="Installed file" && !skipped && o.stage!="mismatch")
-                        Button(enabled=!busy && store.canSend(o),onClick={download(o)}){
+                    if(status!=ResultKind.Installed && o.issue!="Installed file" && !skipped && !o.packageConflict)
+                        if(o.needsSiteCheck)TextButton(enabled=!busy && store.canSend(o),onClick={download(o)}){
+                            Text("Retry server")
+                        }else Button(enabled=!busy && store.canSend(o),onClick={download(o)}){
                             Text(when{
                                 downloaded->"View downloaded APK"
+                                status==ResultKind.Downgrade->"Review older APK"
                                 o.actionable || o.stage=="alternative" || o.issue.contains("Different edition")->"Download APK"
                                 else->"Retry download"
                             })
                         }
-                    Link(if(o.post.isNotBlank())"Post" else "Source",o.post.ifBlank{o.origin})
+                    Link(if(o.post.isNotBlank())"Post" else if(o.packageConflict)"View listing" else "Source",
+                        if(o.packageConflict)o.webPage else o.post.ifBlank{o.origin})
                 }
+                if(only==null && vm!=null && candidate!=null && !skipped)
+                    ReleasePreference(vm,candidate,o.key==selectedKey,busy,close)
                 if(only==null)Section("What changed"){
                     o.listing?.let { info->
                         if(info.claims.isNotEmpty()){
@@ -287,4 +325,47 @@ private fun Offer.verdict(cert:String)=when{
             }
         }
     }}
+}
+
+@Composable private fun ReleasePreference(vm:UpdatesViewModel, offer:AppUpdate, chosen:Boolean, busy:Boolean, close:()->Unit) {
+    val active = !busy && !offer.isInstalling && !vm.queue.busy
+    val preferred = Policies.book.preferredProvider(offer.packageName)==offer.providerId()
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+        if(!chosen) OutlinedButton(enabled=active,onClick={vm.chooseOnce(offer);close()}) { Text("Use once") }
+        if(!preferred) TextButton(enabled=active,onClick={vm.prefer(offer);close()}) { Text("Prefer source") }
+        else Note("Preferred source")
+    }
+}
+
+// Show native providers alongside companion releases without fabricating a catalogue offer.
+@Composable internal fun NativeComparison(vm:UpdatesViewModel, options:List<AppUpdate>, selected:AppUpdate?,
+                                         busy:Boolean,close:()->Unit) {
+    val state by vm.state().collectAsState()
+    val showSkipped by vm.showSkipped.collectAsState()
+    val pkg=options.firstOrNull()?.packageName
+    val skipped=if(!showSkipped || pkg==null) emptyList() else
+        state.skipped().filter { it.packageName==pkg && !it.watched && Policies.isUpgrade(it) }
+    (options+skipped).filter { it.reviewOffer==null }.sortedBy { it!=selected }.forEach { item ->
+        key(item.choice()) {
+            val chosen=item.choice()==selected?.choice()
+            OutlinedCard(Modifier.fillMaxWidth()){
+                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    if(item in skipped) Note("Skipped") else ReleaseSignal(item.updateFinding())
+                    if(chosen)Note("Selected for update")
+                    Text(item.version,style=MaterialTheme.typography.titleLarge)
+                    Text(item.editionLine(),style=MaterialTheme.typography.titleSmall)
+                    Text("From "+item.sourceLine())
+                    Note(listOfNotNull(item.link.fileSize.takeIf{it>0}?.let(::formatBytes), item.arch,
+                        item.updateDate).filter{it.isNotBlank()}.joinToString(" · "))
+                    if(item in skipped)TextButton(enabled=!busy,onClick={vm.ignoreVersion(item.id,false);close()}) {Text("Undo skip")}
+                    else {
+                        if(!vm.isBatchInstallable(item))Note("Update individually")
+                        ReleasePreference(vm,item,chosen,busy,close)
+                    }
+                    if(item.whatsNew.isNotBlank())Section("What’s new"){Note(item.whatsNew)}
+                    if(item.sourceUrl.isNotBlank())Link("Source",item.sourceUrl)
+                }
+            }
+        }
+    }
 }

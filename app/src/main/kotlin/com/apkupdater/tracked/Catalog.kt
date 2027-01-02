@@ -22,7 +22,7 @@ data class Offer(
     val evidence:String="",val verification:String="unverified",val local:Boolean=false,val channel:Channel?=null,val facts:Facts?=null,
     val serverVariant:String?=null,val serverState:String?=null,
     val learned:Boolean=false,val failures:Int=0,val lastSuccess:Long=0,
-    val predecessor:String?=null,val listing:ListingInfo?=null,val releaseInfo:ReleaseMeta?=null
+    val predecessor:String?=null,val listing:ListingInfo?=null,val releaseInfo:ReleaseMeta?=null,val retryAfter:Long=0
 ) {
     val remote get() = download.isEmpty() && !local
     val sourceKey get() = "$pkg|$publisher|$label|$origin"
@@ -215,15 +215,19 @@ class Tracked(context:Context) {
             add("Metadata · ${s.optInt("metadataMiB")} MiB · ${s.optInt("metadataDays")} days")
         }
     }
-    private fun catalog(spec:String,hello:JSONObject,token:String,only:String,rockOnly:Boolean):JSONObject {
-        if(rockOnly && (only.isBlank() || !hello.optBoolean("rock4") || !Policies.allows(only,"RockMods")))
+    private fun catalog(spec:String,hello:JSONObject,token:String,only:String,rockOnly:Boolean,postKey:String):JSONObject {
+        if(rockOnly && (only.isBlank() || !hello.optBoolean("recovery") || !hello.optBoolean("rock4") || !Policies.allows(only,"RockMods")))
             throw ImportError("Check RockMods access and update the companion to 3.1.18.")
+        if(postKey.isNotEmpty() && (only.isBlank() || rockOnly || !hex64.matches(postKey) ||
+            !hello.optBoolean("post4") || !hello.optBoolean("recovery")))
+            throw ImportError("Refresh this app and check the companion version before downloading this post.")
         val target=if(only.isBlank())"" else " $only"
         if(!hello.optBoolean("recovery"))
             return request(spec,(if(hello.optBoolean("compact"))"catalog3 " else "catalog2 ")+token+target)
         val id=java.util.UUID.randomUUID().toString().replace("-","")
         return try {
-            request(spec,(if(rockOnly)"rock4" else "catalog4")+" $token $id$target")
+            if(postKey.isNotEmpty())request(spec,"post4 $token $id$target $postKey")
+            else request(spec,(if(rockOnly)"rock4" else "catalog4")+" $token $id$target")
         } catch(e:Exception) {
             // A broken stream may have lost the reply. Only read this exact
             // completed check. Never reissue provider work or retry rejection.
@@ -240,7 +244,7 @@ class Tracked(context:Context) {
         return request(spec,"upstream2 $data").also{check(enabled && server==spec && Policies.canDiscover(pkg))}
     }
     private fun request(spec:String,cmd:String):JSONObject=PrivateSSH.request(this,spec,cmd){wire ->
-        val stream=if(cmd.startsWith("rock4 ") || cmd.startsWith("catalog3 ") || cmd.startsWith("catalog4 ") || cmd.startsWith("recover4 "))java.util.zip.GZIPInputStream(wire) else wire
+        val stream=if(cmd.startsWith("post4 ") || cmd.startsWith("rock4 ") || cmd.startsWith("catalog3 ") || cmd.startsWith("catalog4 ") || cmd.startsWith("recover4 "))java.util.zip.GZIPInputStream(wire) else wire
         val buf=ByteArray(1048577)
         var total=0
         while(total<buf.size) {
@@ -386,7 +390,7 @@ class Tracked(context:Context) {
             }
         }
     }
-    fun refresh(only:String="",eligible:Set<String>?=null,rockOnly:Boolean=false):Snapshot = synchronized(lock) {
+    fun refresh(only:String="",eligible:Set<String>?=null,rockOnly:Boolean=false,postKey:String=""):Snapshot = synchronized(lock) {
         check(enabled && !Policies.invalid) { "Invalid source rules" }
         val spec=server
         val links=followed()
@@ -432,7 +436,7 @@ class Tracked(context:Context) {
             val requested=managed+links.map { it.pkg }
             check(links==followed() && enabled && startBook==Policies.book && selection==Policies.following && enabledBefore.intersect(stores.toSet())==Policies.global().intersect(stores.toSet()) && !Thread.currentThread().isInterrupted)
             val data=if(only.isEmpty() || only in requested)
-                catalog(spec,hello,token,only,rockOnly)
+                catalog(spec,hello,token,only,rockOnly,postKey)
             else JSONObject().put("offers",org.json.JSONArray()).put("errors",org.json.JSONArray()).put("token",token)
             require(data.getString("token")==token)
             data.optJSONObject("lastCheck")?.let { prefs.edit().putString("lastWork",it.toString()).apply() }
@@ -462,7 +466,7 @@ class Tracked(context:Context) {
                     learned=r.optBoolean("learned"),failures=r.optInt("failures"),lastSuccess=r.optLong("lastSuccess"),
                     listing=if(r.getString("source")=="RockMods" && link.startsWith("https://www.rockmods.net/apps/"))
                         r.optJSONObject("listing")?.let{gson.fromJson(it.toString(),ListingInfo::class.java)} else null,
-                    facts=r.optJSONObject("facts")?.let{gson.fromJson(it.toString(),Facts::class.java)})
+                    retryAfter=r.optLong("retryAfter"),facts=r.optJSONObject("facts")?.let{gson.fromJson(it.toString(),Facts::class.java)})
                 if(issue.isBlank() && entry.stage!="monitor")require(hex64.matches(entry.revision) && hex64.matches(entry.cert) &&
                     entry.bytes in 1..629145600 && entry.code>0)
                 if(Policies.rank(entry)!=Int.MAX_VALUE)remote+=entry
@@ -476,7 +480,7 @@ class Tracked(context:Context) {
             prefs.edit().putStringSet("protected",managed).apply()
             items+=remote
         } catch (error:Exception) {
-            errors+=if(error is PrivateSSH.Busy)"${Policies.serverName} is checking another request. Retry when it finishes." else if(error is PolicyLimit)"Too many active subscriptions for one sync. Reduce links or match decisions. Local restrictions retained." else if(conflict)"Policy conflict. Review local policies before replacing server preferences." else transferError(error)
+            errors+=if(error is ImportError)error.explanation else if(error is PrivateSSH.Busy)"${Policies.serverName} is checking another request. Retry when it finishes." else if(error is PolicyLimit)"Too many active subscriptions for one sync. Reduce links or match decisions. Local restrictions retained." else if(conflict)"Policy conflict. Review local policies before replacing server preferences." else transferError(error)
             previous?.items?.filter { it.remote && (only.isEmpty() || it.pkg==only) }?.forEach {
                 items+=if(error is PrivateSSH.Busy) it else if(it.recoverable)it.copy(issue="Stale • retry download") else it
             }

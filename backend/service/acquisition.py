@@ -113,6 +113,10 @@ def browser(item, index, elapsed=0):
         if line.startswith("panel "):
             selected,options=json.loads(line[6:])
             item["panel"]=rock.description(item,selected,options)
+        if line.startswith("card ") and "panel" in item:
+            record=json.loads(line[5:])
+            if rock.public_card(record.get("mirror")):
+                item["panel"].update(record)
         parts = line.split()
         if len(parts)==2 and parts[0]=="routes" and parts[1].isdigit():
             item["routeCount"] = int(parts[1])
@@ -132,11 +136,13 @@ def browser(item, index, elapsed=0):
 def describe(item,job,seconds):
     """Presentation only. Reuse the browser selection or a recent exact release panel."""
     import listings
-    if not item.get("packageListed") or item.get("issue")=="Different package":
+    # A different package can display the publisher's own size and label only.
+    # Never send its controls to the acquisition browser or probe its mirrors.
+    if not item.get("packageListed") and item.get("issue")!="Different package":
         return None
     if not item.get("headline"):  # Older listing adapters
         return None
-    key=hashlib.sha256(json.dumps([item["revision"],item["sdk"],item["abis"],item["variant"],
+    key=hashlib.sha256(json.dumps([item["revision"],item["packageListed"],item["sdk"],item["abis"],item["variant"],
         item["customVariant"],item["abiPattern"],item["details"],item["sections"]],sort_keys=True).encode()).hexdigest()
     saved=job.get("panel",{})
     now=int(time.time())
@@ -156,3 +162,44 @@ def describe(item,job,seconds):
             return info
     job["panel"]=dict(key=key,at=now,data=info)
     return info
+
+
+def public_file_card(path, previous):
+    """Read one public redirect and, once per new page, its file metadata.
+    No automatic redirect following, authentication, forms or download attempts.
+    """
+    if not re.fullmatch(r"/file/[A-Za-z0-9_-]{3,240}",path):
+        return {}
+    curl=["/usr/bin/curl","-q","--proto","=https","--max-time","5","--connect-timeout","3",
+          "-fsS","--max-filesize","750000"]
+    target=sp.check_output(curl+["-o","/dev/null","-w","%{redirect_url}",
+        "https://www.rockmods.net"+path],timeout=7,stderr=sp.DEVNULL).decode("ascii")
+    if not rock.public_card(target):
+        return {}
+    if previous.get("mirror")==target:
+        return {k:previous[k] for k in ("mirror","size","sizeSource") if k in previous}
+    raw=sp.check_output(curl+["--compressed","-w","%{response_code}",target],
+                        timeout=7,stderr=sp.DEVNULL)
+    if not raw.endswith(b"200"):
+        return {}
+    return rock.mirror_details(target,raw[:-3].decode("utf8","replace"))
+
+
+def retry_panel(item,previous,seconds):
+    """Reconcile the exact publisher panel. Never persist one-use paths."""
+    import listings
+    page=item.get("downloadPage")
+    if not page or not item.get("packageListed") or seconds<10:
+        return 0
+    controls=[]
+    body=listings.get(page,1200000,6)
+    info=rock.download_info(item,body,controls)
+    if not controls:
+        return 0
+    if len(controls)==1 and seconds>=26:
+        try:
+            info.update(public_file_card(controls[0],previous))
+        except (ValueError,OSError,sp.SubprocessError):
+            pass
+    item["panel"]=info
+    return len(controls)

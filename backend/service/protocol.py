@@ -427,7 +427,7 @@ def recover(token, request):
 
 def brief():
     state=effective_policy()
-    return dict(schema=2,smart=2,releaseRules=True,upstream2=True,rock4=True,compact=True,recovery=True,limits=limits(),lastCheck=health(),target=target_id(),packages=packages,
+    return dict(schema=2,smart=2,releaseRules=True,upstream2=True,rock4=True,post4=True,compact=True,recovery=True,limits=limits(),lastCheck=health(),target=target_id(),packages=packages,
                 compareInstalled=[pkg for pkg,profile in CONFIG["apps"].items()
                                   if profile.get("baseline") and profile.get("edition")],
                 token=state.get("token",""),
@@ -480,6 +480,9 @@ def handle(command, out):
         elif re.fullmatch("sync2 [A-Za-z0-9_-]{10,48000}", command):
             raw = command[6:]
             res = accept(json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))))
+        elif re.fullmatch(r"post4 [a-f0-9]{64} [a-f0-9]{32} [A-Za-z0-9._]{3,220} [a-f0-9]{64}",command):
+            _,token,request,target,post=command.split()
+            res=catalog(token,target,request=request,post_key=post)
         elif re.fullmatch(r"rock4 [a-f0-9]{64} [a-f0-9]{32} [A-Za-z0-9._]{3,220}",command):
             _,token,request,target=command.split()
             res=catalog(token,target,request=request,rock_only=True)
@@ -526,11 +529,11 @@ def handle(command, out):
             return
         else:
             raise ValueError("Unsupported")
-        if command.startswith(("catalog4 ","rock4 ","recover4 ")):
+        if command.startswith(("catalog4 ","rock4 ","post4 ","recover4 ")):
             res["lastCheck"]=health()
         data = json.dumps(res, ensure_ascii=True, separators=(",", ":")).encode()
         need(len(data) < 1048576, "response too large")
-        if command.startswith(("catalog3 ","catalog4 ","rock4 ","recover4 ")):
+        if command.startswith(("catalog3 ","catalog4 ","rock4 ","post4 ","recover4 ")):
             import gzip
             data=gzip.compress(data,compresslevel=3)
         out.write(data)
@@ -677,11 +680,27 @@ def work_order(tasks, jobs, now):
         yield from sorted(batch,key=lambda t:(age.get(t[2],now+1),key(t)))
 
 
-def catalog(token, only="", background=False, request=None, rock_only=False):
+def listing_only(row,version):
+    # Manual comparisons do not need binaries. Batch checks still verify
+    # potentially eligible upgrades, never turn a headline into an update.
+    if row.get("behaviour")=="preload":
+        return False
+    if row.get("behaviour")=="manual":
+        return True
+    return variants.progression(row.get("installedName",""),version or "") in (-1,0)
+
+
+def post_identity(key,item):
+    return digest([key,item["mid"],item["edited"],item.get("doc"),item.get("links"),item.get("advertisedSha")])
+
+
+def catalog(token, only="", background=False, request=None, rock_only=False,post_key=""):
     st = effective_policy()
     need(st.get("target",target_id()) == target_id(), "sync target")
     need(token == st.get("token") and (not only or only in st["items"]), "stale")
     rules = st["items"]
+    if post_key:
+        need(only and not background and not rock_only and rules[only].get("behaviour")!="monitor","post unavailable")
     if rock_only:
         need(only and not background and "RockMods" in rules[only]["sources"]
              and rules[only].get("behaviour")!="monitor" and CONFIG["apps"].get(only,{}).get("rock")
@@ -760,6 +779,10 @@ def catalog(token, only="", background=False, request=None, rock_only=False):
                             queue("Broadcast", "telegram", channel)
                     elif src == channel["source"]:
                         queue(channel.get("edition", channel["name"]), "telegram", channel)
+    if post_key:
+        tasks=[t for t in tasks if t[5]=="telegram" and
+               (old.get(t[1],{}).get("channel") or {}).get("requestKey")==post_key]
+        need(len(tasks)==1,"post changed")
     # One scan per eligible channel, regardless of how many apps it covers.
     feeds = {}
     for _, _, pkg, src, label, kind, arg, _ in tasks:
@@ -784,7 +807,7 @@ def catalog(token, only="", background=False, request=None, rock_only=False):
         if kind=="telegram":
             p=dict(p,terms=aliases[pkg])
         row = rules[pkg]
-        if fallback(kind, arg):
+        if fallback(kind, arg) and not post_key:
             if arg["fallbackFor"] != "RockMods":
                 continue
             if not eligible_fallback(pkg):
@@ -806,6 +829,38 @@ def catalog(token, only="", background=False, request=None, rock_only=False):
             reason in job.get("error","") for reason in ("Multiple free mirrors", "browser controls unavailable")
         )
         prior = old.get(key)
+        fresh_rock=None
+        panel_issue=""
+        # An explicit retry must not replay a stale error. Recheck the publisher
+        # once per minute, retaining the challenged route's own backoff.
+        if (rock_only and retry and remaining()>23 and job.get("error")
+                and "rate limit" not in job["error"] and "Interrupted" not in job["error"]
+                and time.time()-job.get("panelCheck",0)>=60):
+            job["panelCheck"]=int(time.time())
+            jobs[key]=job
+            try:
+                entry=acquisition.listing(p)
+                same=(entry.get("revision") and entry["revision"]==job.get("routeRevision"))
+                if "verification on" in job["error"] and same and entry.get("packageListed"):
+                    before=(prior or {}).get("listing") or {}
+                    n=acquisition.retry_panel(entry,before,remaining())
+                    if n>job.get("routeCount",5) and job.get("tried"):
+                        # Only newly available slots can advance during backoff.
+                        job["tried"]=list(range(job["routeCount"]))
+                        job["routeCount"]=n
+                        fresh_rock=entry
+                        retry=False
+                    elif n:
+                        prior=dict(prior or {},link=entry["link"],version=entry["version"],
+                                   listing=dict(acquisition.describe(entry,job,remaining()) or {},
+                                                downloadPage=entry.get("downloadPage","")))
+                    elif entry.get("downloadPage"):
+                        panel_issue="Free download options changed. Check the publisher page."
+                elif "verification on" not in job["error"] or entry.get("revision") and not same:
+                    fresh_rock=entry
+                    retry=False
+            except (OSError,ValueError,KeyError,sp.SubprocessError,re.error):
+                panel_issue="Could not refresh the publisher page. Retry in a minute."
         if rock_only and (job.get("error","").startswith("listing · Different edition") or
                           re.fullmatch(r"browser · [1-5] · no supported download on zdrive[.]to · open source or retry",job.get("error",""))
                           and job.get("waitRevision",0)<2):
@@ -876,7 +931,7 @@ def catalog(token, only="", background=False, request=None, rock_only=False):
                         title=prior.get("version","")
                         stamp=prior.get("date","")
                         details=prior.get("listing")
-                    if only and retry and (not title or not details) and "verification on" in issue and remaining()>16:
+                    if only and retry and not panel_issue and (not title or not details) and "verification on" in issue and remaining()>16:
                         # Old clients discarded the version. Recover from the
                         # lightweight listing only, with no repeat mirror visit.
                         try:
@@ -893,6 +948,10 @@ def catalog(token, only="", background=False, request=None, rock_only=False):
                 )
                 if details:
                     answers[key]["listing"]=details
+                if kind=="telegram" and prior and not prior.get("sha") and prior.get("link")==known and prior.get("channel"):
+                    answers[key].update(channel=prior["channel"],version=prior.get("version",""),date=prior["date"])
+                if panel_issue:
+                    answers[key]["issue"]=panel_issue
                 continue
         now = int(time.time())
         def checkpoint():
@@ -934,7 +993,7 @@ def catalog(token, only="", background=False, request=None, rock_only=False):
                 stage = "transfer"
                 sha = acquisition.fetch(a)
             elif kind == "rock":
-                item = acquisition.listing(p)
+                item = fresh_rock or acquisition.listing(p)
                 link, version = item["link"], item["version"]
                 if monitor:
                     answers[key]=dict(put(row,src,label,link,version,"monitor"),pkg=pkg)
@@ -958,6 +1017,12 @@ def catalog(token, only="", background=False, request=None, rock_only=False):
                     answers[key]=dict(put(row,src,label,link,version,"alternative",
                         issue="Different edition · download for manual review"),pkg=pkg)
                     job.update(error="",next=0,failures=0)
+                    job.pop("queuedAt",None)
+                    continue
+                elif not rock_only and listing_only(row,version):
+                    answers[key]=dict(put(row,src,label,link,version,"published",
+                        issue="Publisher listing · download to verify"),pkg=pkg)
+                    job.update(error="",next=0,failures=0,link=link)
                     job.pop("queuedAt",None)
                     continue
                 elif not budget["browser"] or remaining() < 30 and not only:
@@ -985,6 +1050,7 @@ def catalog(token, only="", background=False, request=None, rock_only=False):
                                 or routes.needs_full_window(ref,order,285-elapsed)):
                             deferred=True
                             break
+                        item.pop("panel",None)
                         item.pop("routeHost",None)
                         item.pop("selectedIndex",None)
                         item["slotOrder"]=order
@@ -1048,7 +1114,7 @@ def catalog(token, only="", background=False, request=None, rock_only=False):
                 if ident not in scanned:
                     scanned[ident] = {}
                     try:
-                        scanned[ident] = channels.releases(arg, feeds[ident], not background)
+                        scanned[ident] = channels.releases(arg, feeds[ident], not background and not post_key)
                     except Exception as ex:
                         scanned[ident] = channels.releases(arg, feeds[ident], False)
                         errors.add(
@@ -1065,6 +1131,10 @@ def catalog(token, only="", background=False, request=None, rock_only=False):
                             else channels.display(arg)["name"] + " · check deferred"
                         )
                 item = scanned[ident].get(pkg)
+                if post_key and (not item or post_identity(key,item)!=post_key):
+                    item=None
+                    answers[key]=dict(put(row,src,label,"","","listing",issue="Post changed. Check this app again."),pkg=pkg)
+                    continue
                 if not item:
                     stats["empty"]+=1
                     if not prior and not job.get("sha"):
@@ -1105,6 +1175,14 @@ def catalog(token, only="", background=False, request=None, rock_only=False):
                     answers[key]=dict(put(row,src,label,link,item.get("advertisedVersion",""),"monitor",stamp=stamp),pkg=pkg)
                     job.update(next=0,error="")
                     continue
+                version=item.get("advertisedVersion","")
+                if not post_key and listing_only(row,version) and not (
+                    prior and prior.get("sha") and prior.get("link")==link and
+                    (prior.get("channel") or {}).get("requestKey")==post_identity(key,item)):
+                    answers[key]=dict(put(row,src,label,link,version,"published",stamp=stamp,
+                                     issue="Publisher post · download to verify"),pkg=pkg)
+                    job.update(error="",next=0,failures=0,link=link)
+                    continue
                 if item["doc"]:
                     stage = "attachment"
                     sha = channels.document(arg, pkg, p, item)
@@ -1136,6 +1214,7 @@ def catalog(token, only="", background=False, request=None, rock_only=False):
                         answers[key]["issue"]="Manifest and release version disagree"
                         answers[key]["releaseInfo"]=dict(meta,blocked=answers[key]["issue"])
                 job["failures"]=0
+                job.pop("panelCheck",None)
                 job.pop("queuedAt",None)
                 job.update(success=now, next=0, error="", link=link, sha=sha, version=version,assessment=assessment)
                 if kind=="telegram":
@@ -1202,13 +1281,16 @@ def catalog(token, only="", background=False, request=None, rock_only=False):
                 if item.get("issue")=="Different edition":answers[key]["manualEdition"]=True
                 info=acquisition.describe(item,job,remaining() if not monitor else 0)
                 if info:
-                    answers[key]["listing"]=info
+                    answers[key]["listing"]=dict(info,downloadPage=item.get("downloadPage",""))
             if kind == "telegram" and key in answers and not answers[key].get("channel"):
                 answers[key]["channel"] = (
                     channels.details(arg, item)
                     if isinstance(item, dict) and item.get("mid")
                     else channels.display(arg)
                 )
+            if (kind=="telegram" and key in answers and isinstance(item,dict) and item.get("mid")
+                    and answers[key].get("link")==channels.post(arg,item["mid"])):
+                answers[key]["channel"]["requestKey"]=post_identity(key,item)
             if key in jobs and (job.get("success")==now or kind!="telegram"):
                 save(R / "jobs.json", jobs)
     refs=read(R / "post-receipts.json")
@@ -1224,7 +1306,7 @@ def catalog(token, only="", background=False, request=None, rock_only=False):
             offer["channel"] = {**(offer.get("channel") or {}), **channels.display(ch)}
     if only:
         for key, value in old.items():
-            if value["pkg"] != only or rock_only and value["source"]!="RockMods":
+            if value["pkg"] != only or rock_only and value["source"]!="RockMods" or post_key:
                 answers.setdefault(key, value)
     for key,offer in answers.items():
         state = rules.get(offer["pkg"], {})
@@ -1252,8 +1334,14 @@ def catalog(token, only="", background=False, request=None, rock_only=False):
             else:
                 offer.pop("eligibility", None)
                 offer.pop("decision", None)
+        if not offer.get("sha") and state.get("installedName") and offer.get("stage")!="monitor":
+            offer["decision"]=offer["eligibility"]=variants.classify(state,offer,TEST)
         if not only or offer["pkg"]==only:
             offer["target"]=target_id()
+        if offer.get("source")=="RockMods":
+            offer.pop("retryAfter",None)
+            if not offer.get("sha") and jobs.get(key,{}).get("next",0)>time.time():
+                offer["retryAfter"]=jobs[key]["next"]
         offer["failures"]=jobs.get(key,{}).get("failures",0)
         offer["lastSuccess"]=jobs.get(key,{}).get("success",0)
     save_changed(R / "jobs.json", jobs)

@@ -51,14 +51,23 @@ val Offer.variantId:String get(){
 val Offer.variantTitle:String get()=listOf(channel?.original.orEmpty(),editionName).filter{it.isNotBlank()}.distinct().joinToString(" · ").take(72)
 enum class ResultKind { Installed, Upgrade, Downgrade, Rebuild, Alternative, Unverified }
 
+internal val Offer.reportedVersion:String get() = version.ifBlank {
+    listing?.version.orEmpty().ifBlank { channel?.advertisedVersion.orEmpty() }
+}
+
+// A published version can prove it is older. It cannot prove an upgrade.
+internal fun Offer.olderThan(base:InstalledEdition):Boolean =
+    (code>0 && base.code>0 && code<base.code) || progression(base.name,reportedVersion)==-1
+
 fun classify(o:Offer, base:InstalledEdition, rules:List<Rule>):ResultKind {
     if(base.sha.isNotBlank() && o.revision==base.sha)return ResultKind.Installed
+    if(o.olderThan(base))return ResultKind.Downgrade
     if(o.code<=0 || base.code<=0)return ResultKind.Unverified
     val delta=progression(base.name,o.version)
-    if(o.code<base.code || delta!=null && delta<0)return ResultKind.Downgrade
     if(o.code==base.code || delta==0)return ResultKind.Rebuild
     if(delta==null || !o.recoverable || o.verification!="signature verified" ||
         base.signer!=o.cert || o.cert==PUBLIC_TEST || o.issue.isNotBlank() && !o.issue.startsWith("Stale"))return ResultKind.Alternative
+    if(o.listing?.version?.let { it.isNotBlank() && progression(base.name,it)==-1 }==true)return ResultKind.Alternative
     val advertised=o.channel?.advertisedVersion.orEmpty()
     if(advertised.isNotBlank() && progression(advertised,o.version)!=0)return ResultKind.Alternative
     if(o.channel?.build?.toLongOrNull()?.let{it!=o.code}==true)return ResultKind.Alternative

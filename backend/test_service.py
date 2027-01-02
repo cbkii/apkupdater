@@ -501,6 +501,143 @@ class Tests(unittest.TestCase):
         self.assertEqual(browser.idle_limit("zdrive.to",False),30)
         self.assertEqual(browser.idle_limit("notzdrive.to",True),30)
 
+    def test_mirror_metadata_before_verification(self):
+        import rock, listings
+        page="https://devuploads.com/demofile12"
+        html='<div>Ad 10 MB</div><p class="file-card-meta">284.1 MB</p><p class="dl-url"><strong>Demo.apk</strong> (284.1 MB)</p>'
+        self.assertEqual(rock.mirror_details(page,html)["size"],"284.1 MB")
+        self.assertNotIn("size",rock.mirror_details(page,html.replace("284.1","34",1)))
+        self.assertNotIn("size",rock.mirror_details(page,"<p>100 MB</p>"))
+        for bad in (page+"?token=123",page.replace(".com",".com.invalid"),page+"/VIP"):
+            self.assertFalse(rock.mirror_details(bad,html))
+        panel=(b'<h1>Demo</h1><p>v3.0 - Downloads</p><a href="/file/example">'
+               b'<span>Download Mod2</span><span>Armv7 + Arm64</span></a>')
+        item=dict(version="3.0",headline="Demo",downloadPage="https://www.rockmods.net/download/demo",
+                  packageListed=True,abis=["arm64-v8a"])
+        with patch.object(listings,"get",return_value=panel),patch.object(acquisition.sp,"check_output",
+                side_effect=[page.encode(),html.encode()+b"200",page.encode()]) as fetch:
+            self.assertEqual(acquisition.retry_panel(item,{},40),1)
+            info=item["panel"]
+            self.assertEqual((info["variant"],info["size"],info["mirror"]),("Mod 2","284.1 MB",page))
+            self.assertNotIn("/file/",json.dumps(info))
+            self.assertEqual(acquisition.retry_panel(item,info,40),1)
+            self.assertEqual(fetch.call_count,3)
+            self.assertEqual(acquisition.retry_panel(dict(item,version="4"),{},40),0)
+            self.assertEqual(acquisition.retry_panel(dict(item,packageListed=False),{},40),0)
+            self.assertEqual(fetch.call_count,3)
+
+    def test_publisher_version_space_and_other_package(self):
+        import rock, browser, listings
+        for q in ("version=2.0.6","version=2.0.6%20"):
+            self.assertTrue(browser.page_link("demo","2.0.6","https://www.rockmods.net/download/demo-mod-apk?"+q))
+        for q in ("version=2.0.60","version=2.0.6&next=1","version=2.0.6&version=2.0.6"):
+            self.assertFalse(rock.version_query(q,"2.0.6"))
+        item=dict(packageListed=False,issue="Different package",version="2.0.6",headline="Demo+",
+                  revision="abc",sdk=35,abis=[],variant="",customVariant=False,abiPattern="",details={},sections={},
+                  downloadPage="https://www.rockmods.net/download/demo-mod-apk?version=2.0.6%20")
+        panel=(b'<h1>Demo+</h1><p>v2.0.6 - Downloads</p><a href="/file/example">'
+               b'<span>Download</span><span>UNIVERSAL</span><span>46.0 MB</span></a>')
+        with patch.object(listings,"get",return_value=panel),patch.object(acquisition,"public_file_card",side_effect=AssertionError):
+            self.assertEqual(acquisition.describe(item,{},35)["size"],"46.0 MB")
+            self.assertEqual(acquisition.retry_panel(item,{},35),0)
+
+    def test_rock_retry_during_site_wait(self):
+        self.row.update(sources=["RockMods"])
+        entry=dict(link="https://www.rockmods.net/apps/demo",version="6.1",issue="",packageListed=True,
+                   revision="one",routeCount=1,headline="Demo",sdk=35,abis=[],variant="",customVariant=False,
+                   abiPattern="",details={},sections={})
+        def panel(it,old,seconds):
+            it["panel"]={"size":"284.1 MB","version":"6.1"}
+            return 1
+        with patch.dict(p.CONFIG,apps={pkg:dict(rock="demo")}),patch.object(
+                acquisition,"listing",side_effect=lambda _:dict(entry)) as listing,patch.object(
+                acquisition,"retry_panel",side_effect=panel),patch.object(channels,"releases",side_effect=AssertionError),patch.object(
+                acquisition,"browser",return_value="owner verification on devuploads.com") as browser:
+            token=self.sync()["token"]
+            first=p.catalog(token,pkg,rock_only=True)["offers"][0]
+            self.assertGreater(first["retryAfter"],p.time.time())
+            for _ in range(2):
+                r=p.catalog(token,pkg,rock_only=True)["offers"][0]
+                self.assertEqual(r["listing"]["size"],"284.1 MB")
+                self.assertEqual(r["retryAfter"],first["retryAfter"])
+                self.assertFalse(r["sha"])
+            self.assertEqual(listing.call_count,2)
+            browser.assert_called_once()
+
+    def test_rock_retry_new_free_route(self):
+        self.row.update(sources=["RockMods"])
+        entry=dict(link="https://www.rockmods.net/apps/demo",version="6.1",issue="",packageListed=True,
+                   revision="one",routeCount=1)
+        with patch.dict(p.CONFIG,apps={pkg:dict(rock="demo")}),patch.object(
+                acquisition,"listing",side_effect=lambda _:dict(entry)),patch.object(
+                acquisition,"retry_panel",return_value=2),patch.object(
+                acquisition,"browser",side_effect=["owner verification on devuploads.com","a"*64]) as browser,patch.object(
+                inspect_apk,"inspect",return_value={"meta":{"pkg":pkg}}),patch.object(
+                p,"proof",return_value=dict(p.put(self.row,"RockMods","RockMods",entry["link"],"6.1","cached",sha="a"*64,size=2))):
+            token=self.sync()["token"]
+            p.catalog(token,pkg,rock_only=True)
+            row=p.catalog(token,pkg,rock_only=True)["offers"][0]
+            self.assertEqual(row["sha"],"a"*64)
+            self.assertEqual([c.args[1] for c in browser.call_args_list],[0,1])
+            self.assertNotIn("retryAfter",row)
+
+    def test_post_size_and_architecture(self):
+        from free_links import release_fields
+        c=dict(id=12345,name="example1",source="Telegram")
+        raw=release_fields("Demo Premium 6.109.5 arm7+arm64 (219.8 MB)")
+        info=channels.details(c,dict(raw,doc=346,size=124000,mid=35))
+        self.assertEqual(info["sizeLabel"],"219.8 MB")
+        self.assertEqual(info["attachmentBytes"],124000)
+        self.assertEqual(info["architectures"],["arm7","arm64"])
+        self.assertEqual(release_fields("Org 3.4.5 42 MB or 72 MB")["sizeLabel"],"")
+        self.assertEqual(release_fields("Org 3.4.5 42 MiB")["sizeLabel"],"42 MiB")
+
+    def test_metadata_first_and_scoped_request(self):
+        import gzip
+        c=dict(id=12345,name="example1",source="Telegram")
+        self.row.update(individual=True,sources=["tg:12345","RockMods"],code=14,
+                        installedName="2.0.16",installedVariant="",installedSha="",
+                        variantOnly="",variantPrefer="",variantExclude=[])
+        item=dict(mid=50,edited=123,doc=223,links=[],advertisedVersion="2.0.6",size=389000)
+        page=dict(link="https://www.rockmods.net/apps/demo",version="2.0.6",issue="",packageListed=True)
+        data={pkg:dict(rock="demo",terms=["Example"])}
+        with patch.dict(p.CONFIG,channels=[c],apps=data),patch.object(acquisition,"listing",return_value=page) as listing, \
+                patch.object(acquisition,"browser",side_effect=AssertionError),patch.object(channels,"releases",return_value={pkg:item}) as scan, \
+                patch.object(channels,"document",side_effect=ValueError("cooldown")) as download:
+            token=self.sync()["token"]
+            res=p.catalog(token)["offers"]
+            self.assertEqual(len(res),2)
+            self.assertTrue(all(o["decision"]=="Downgrade" and not o["sha"] for o in res))
+            download.assert_not_called()
+            key=next(o["channel"]["requestKey"] for o in res if o.get("channel"))
+            buf=io.BytesIO()
+            p.handle("post4 "+token+" "+"1"*32+" "+pkg+" "+key,buf)
+            again=json.loads(gzip.decompress(buf.getvalue()))["offers"]
+            self.assertEqual(len(again),2)
+            self.assertTrue(any("cooldown" in o["issue"] for o in again))
+            self.assertFalse(scan.call_args.args[2])
+            listing.assert_called_once()
+            download.assert_called_once()
+            with self.assertRaises(ValueError):
+                p.catalog(token,pkg,post_key="b"*64)
+            self.row.update(sources=["RockMods"])
+            new=self.sync(token)["token"]
+            with self.assertRaises(ValueError):
+                p.catalog(new,pkg,post_key=key)
+            download.assert_called_once()
+
+    def test_never_resolve_replaced_post_as_original(self):
+        c=dict(id=12345,name="example1",source="Telegram")
+        self.row.update(individual=True,sources=["tg:12345"],behaviour="manual")
+        item=dict(mid=83,edited=321,doc=1234,links=[],advertisedVersion="5.1.8")
+        with patch.dict(p.CONFIG,channels=[c]),patch.object(channels,"releases",return_value={pkg:item}), \
+                patch.object(channels,"document",side_effect=AssertionError):
+            token=self.sync()["token"]
+            prior=p.catalog(token)["offers"][0]
+            item["edited"]+=1
+            res=p.catalog(token,pkg,post_key=prior["channel"]["requestKey"])["offers"][0]
+            self.assertIn("Post changed",res["issue"])
+
     def test_rock_fallback(self):
         channel = dict(id=12345,name="example1",source="RockMods",fallbackFor="RockMods")
         self.row.update(individual=True,sources=["tg:12345","RockMods"])

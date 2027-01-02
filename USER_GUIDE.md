@@ -1,6 +1,6 @@
-# APKUpdater · Preview 22
+# APKUpdater · Preview 23
 
-Install the signed **APKUpdater-Tracked-preview22.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
+Install the signed **APKUpdater-Tracked-preview23.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
 
 ## Everyday updates
 
@@ -8,16 +8,34 @@ Install the signed **APKUpdater-Tracked-preview22.apk** over your previous previ
 2. Tap **Home → Check for updates**. **Check one source** opens the individual tiles. A cancelled, partial or single-source check leaves the last full check time alone. A failed source can leave an earlier result visible.
 3. In **Updates**, tap **Update** on one app or **Update All** for a batch. The count is the number of eligible apps. Tap **Why?** to see which apps need an individual decision. Confirm in your installer.
 
-When several matching upgrades are available, **Choose version** shows the installed version and the alternatives. **Use once** selects a specific release for this session, including Update All. **Use my usual choice** resets it. If that file disappears, check the current options again. **Prefer** saves a source for future checks, keeping other allowed sources available. Neither option changes the installed edition automatically.
+When several matching upgrades are available, **Compare** shows the installed version and the alternatives. **Use once** selects a specific release for this session, including Update All. **Use my usual choice** resets it. If that file disappears, check the current options again. **Prefer** saves a source for future checks, keeping other allowed sources available. Neither option changes the installed edition automatically.
+
+## Read the Updates list
+
+Each app has one card. The version at the top is installed. The larger version, edition and **From** line identify the release for the button below. A missing edition or version is labelled explicitly. Tap the summary above the cards for the colour key and any saved source issues.
+
+- **Green · Matching update or Newer version** means an update fits your rules. **Update** continues through file checks and your installer. Green is not a security guarantee.
+- **Amber · Check first** can mean another edition, a rebuild or an unverified listing. **Download** prepares that particular file for review. If the site requests a browser check, tap **Open mirror** or use **Compare → Open site**, then **Import APK**. A saved file shows **View APK** and is checked again. A website-only release may offer **Open source**.
+- **Red · Compatibility risk** can mean a different signer, a public test key, an older build or a mismatched package. Read the warning. Android can refuse installation. A mismatched package cannot be installed from that card.
+
+**Compare** on a card opens that app’s current choices. Check its installed version, see release details, use **Update preferences** to change sources, or **Check again** to refresh just that app. The release menu has preference, restriction and skip actions. For a detailed comparison select one or more server files, then tap the comparison count.
+
+A comparison-only card cannot enter Update All or increase the update badge. The batch counts eligible apps once even if several providers have the same release. The list can include saved results without a new network check.
 
 ## Check one app and get a file
 
 1. Open **Apps**, tap the app name and choose **Check for updates**. Only tracked, active apps use this action. The check uses the app’s enabled sources. Other apps keep their results.
-2. For a matching upgrade tap **Update** on the app or in **Updates**. For another edition, stay in the app details and open **All releases & comparison**. Tap **Download APK** on the specific release you want. **View downloaded APK** checks a saved file again. A file request for a RockMods listing uses only that site on companion 3.1.19.
+2. For a matching upgrade tap **Update** in the app details or in **Updates**. For another edition, stay in the app details and open **Compare releases**. Tap **Download APK** on the specific release you want. **View downloaded APK** checks a saved file again. A file request for a RockMods listing uses only that site on companion 3.1.21.
 3. Check the downloaded version, edition and certificate. Tap **Open in** with your installer’s name or **Change installer** for this file. Android can reject a different signing certificate even when the APK itself is valid. Never remove the installed app to work around an error.
 4. To prefer this source or edition, use the release menu or **Remember this choice** after verification. A source preference orders matching candidates. A preferred edition does not approve an automatic switch. To undo matching preferences use **History and app details → Reset matching rules**.
 
-If a mirror requires owner verification, use **Source** and then **Import APK for this release** in that release’s menu. A successful website listing alone is insufficient to verify the file.
+### When the download needs your browser
+
+If the listing still shows **Retry download**, tap it once. When a mirror requires verification, tap **Open mirror**, complete the site's check and save the file. In APKUpdater, use **Updates → Compare → Import APK** on that exact release. **Retry server** rechecks the publisher's free choices while respecting mirror waits. Repeated taps within a minute may share the same result. **View listing** opens the source if the advertised package differs. Use **Import local APK** for independent inspection of a different package.
+
+The left version is installed. The right version is offered. **DOWNGRADE** means an older version or Android build. Cards offering only older versions appear at the bottom. Tapping **Downgrade…** asks before opening the page or preparing a review. It cannot auto-install or enter **Update All**.
+
+For Telegram and RockMods, advertised sizes and version details can appear before any file transfer. A published version can rule out an upgrade. It cannot authorise one. A normal check can leave a manual or non-newer release at the listing stage. A plausible batch upgrade or an explicit pre-download can still need a transfer to verify eligibility. **Download** requests the file for inspection.
 
 ## Versions & releases
 
@@ -98,7 +116,7 @@ The paired server can return a completed response once more after an interrupted
 
 **Awaiting installation** means APKUpdater is waiting for Android to report a change and checking the installed APK or split files against the verified download. You can **Stop waiting** without cancelling the external installer. After two minutes without progress (up to 15 minutes per handoff), active checks stop. Choose **Check status** in the queue or reopen APKUpdater to check again. Pending installations can still be confirmed for up to 24 hours, including after a restart. If you cancelled in the installer, check its status before starting a new update.
 
-**Missing a result?** Open **Updates → Compare other releases** on your phone. This shows permitted alternatives, older builds, rebuilds and unfinished checks separately. Tap an app for its releases, manual download or a targeted refresh. **No eligible updates** means no upgrade was confirmed. A failed check can still need attention. A new signature may prevent an in-place update.
+**Missing a result?** Check the app’s tracking and sources, then use **Apps → app → Check for updates**. A paused app or excluded source stays out of the feed. A provider outage can leave earlier results visible. Check the status above the list for source issues.
 
 A rolling feed can replace the old file. When available, the server compares the phone’s installed digest with a matching edition record. Changes to other apps’ searches no longer clear unchanged Telegram results. A recent verified file can return even if its post has left the feed. A cached result does not guarantee that the publisher has no newer release.
 
@@ -118,7 +136,7 @@ Pre-download needs a recent sync and the optional Debian job. The job prepares e
 
 Choose a different installer per app when needed. Update All prepares up to three files in parallel, groups compatible single APKs by installer and hands off APKUpdater itself last. A failed file does not cancel other downloads. Cancel a running transfer from its row. After handoff, use the installer to cancel. Check the results before retrying if Android closed the updater. An advisory that needs a decision remains available individually.
 
-**Apps → Filters → Update health** highlights repeated failures, inactive sources, stale descriptions, mirror or match problems and alternatives. Try **Apps → app → Check for updates** for one app. Open **All releases & comparison**. A publisher challenge needs your interaction. Use the original source and associate the file with that listing. A Telegram limit applies to manual retries too. Wait for the allowance to return.
+**Apps → Filters → Update health** highlights repeated failures, inactive sources, stale descriptions, mirror or match problems and alternatives. Try **Apps → app → Check for updates** for one app. Open **Compare releases**. A publisher challenge needs your interaction. Use the original source and associate the file with that listing. A Telegram limit applies to manual retries too. Wait for the allowance to return.
 
 ## Settings
 
@@ -197,7 +215,7 @@ Labels such as Premium and Pro can describe the app. Free mirrors are tried inde
 
 ## Review, retry and install
 
-Use **Apps → app → Check for updates** for one app. Open **All releases & comparison**. Tick **Select** beside one or more versions. Tap **Compare** beside a selection to see the installed baseline and the choices in columns. Scroll sideways for extra releases. **Differences only** hides equal values. Open **What changed** for permission changes and modification clues. **Source & verification** includes technical evidence.
+Use **Apps → app → Check for updates** for one app. Open **Compare releases**. Tick **Select** beside one or more versions. Tap **Compare** beside a selection to see the installed baseline and the choices in columns. Scroll sideways for extra releases. **Differences only** hides equal values. Open **What changed** for permission changes and modification clues. **Source & verification** includes technical evidence.
 
 - **Import local APK** uses the file icon in Apps or Android Open with / Share when offered. Start in Downloads. If the provider hides the file, use **Show all files**. This inspects a private copy offline. It checks package identity, installed bytes and known hashes. Delete cached copies from the import list without changing the original.
 - **Associate downloaded APK** is in the release menu. Use it when a download required browser interaction. The package must match the chosen listing and a known digest must match exactly. Without an expected digest the association is unconfirmed.

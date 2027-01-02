@@ -84,6 +84,13 @@ class Page(HTMLParser):
             self.head.append(txt)
 
 
+def version_query(query,version):
+    # Some links include an encoded trailing space from the publisher's version field.
+    # Keep the actual link, require exactly one parameter, and never match a prefix.
+    fields=parse_qs(query,keep_blank_values=True)
+    return list(fields)==["version"] and len(fields["version"])==1 and fields["version"][0].strip(" ")==version
+
+
 def parse(profile, link, blob):
     pg = Page()
     pg.feed(blob.decode("utf-8"))
@@ -106,14 +113,14 @@ def parse(profile, link, blob):
     issue = "Release needs a file check"
     if pg.play != {pkg}:
         issue = "Different package" if pg.play and pkg not in pg.play else "Package unconfirmed"
-    if profile.get("requireEdition") and normal(profile["edition"]) not in title:
+    if pg.play == {pkg} and profile.get("requireEdition") and normal(profile["edition"]) not in title:
         issue = "Different edition"
     loc = urlsplit(link).path.replace("/apps/", "/download/", 1)
     active = [
         part.path.rstrip("/")+"?"+part.query
         for part in (urlsplit(urljoin(link,u)) for u in pg.anchors)
         if part.scheme=="https" and part.netloc=="www.rockmods.net" and not part.fragment
-        and part.path in (loc,loc+"/") and parse_qs(part.query,keep_blank_values=True)=={"version":[version]}
+        and part.path in (loc,loc+"/") and version_query(part.query,version)
     ]
     import hashlib
     revision=hashlib.sha256(json.dumps([title,version,sorted(set(active)),j.get("dateModified"),
@@ -123,6 +130,8 @@ def parse(profile, link, blob):
     details={}
     if tags:
         details["edition"]=" · ".join(dict.fromkeys(tags))[:100]
+    if not tags and headline.endswith("+"):
+        details["edition"]=headline[:70]
     if pg.published:
         details["published"]=pg.published
     if len(pg.blocks)<=1 and size_label(str(j.get("fileSize",""))):
@@ -210,6 +219,7 @@ class Controls(HTMLParser):
         super().__init__()
         self.stack=[]
         self.rows=[]
+        self.controls={}
         self.heading=""
         self.version=""
 
@@ -230,7 +240,7 @@ class Controls(HTMLParser):
             self.heading=text
         if tag=="p" and self.heading and not self.version and text.startswith("v"):
             self.version=text[1:].split(" - ",1)[0].strip()
-        if tag=="span" and text.startswith("Download"):
+        if tag=="span" and re.match(r"(?i)^(?:free )?download\b",text):
             self.rows.append([[text],False,False])
         elif self.rows and tag=="span" and not self.rows[-1][1] and 0<len(text)<60:
             self.rows[-1][0].append(text)
@@ -242,6 +252,7 @@ class Controls(HTMLParser):
                 return
             if re.fullmatch(r"/file/[A-Za-z0-9_-]{3,240}",link):
                 row[1]=True
+                self.controls.setdefault(len(self.rows)-1,[]).append(link)
 
 
 def score(item,text,family=None):
@@ -264,19 +275,21 @@ def score(item,text,family=None):
     return value
 
 
-def download_info(item,blob):
+def download_info(item,blob,controls=None):
     page=Controls()
     page.feed(blob.decode("utf-8"))
     if page.version!=item["version"] or page.heading!=item["headline"]:
         return description(item)
     options={}
-    for fields,linked,grouped in page.rows:
+    paths={}
+    for idx,(fields,linked,grouped) in enumerate(page.rows):
         if not linked:
             continue
         text=" ".join(fields[:4])
         value=score(item,text,fields[0] if grouped else None)
         if value is not None:
             options[text]=value
+            paths.setdefault(text,[]).extend(page.controls.get(idx,[]))
     top=max(options.values(),default=None)
     best=[text for text in options if options[text]==top]
     if len(best)!=1:
@@ -284,4 +297,49 @@ def download_info(item,blob):
         info.pop("size",None)
         info["options"]=list(options)[:6]
         return info
+    if controls is not None:
+        controls.extend(paths[best[0]][:5])
     return description(item,best[0],options)
+
+
+def public_card(link):
+    """Only public file pages, never an expiring /file/ URL or a transfer URL."""
+    from free_links import approved_mirror
+    return bool(approved_mirror(link) and re.fullmatch(
+        r"https://devuploads\.com/[a-zA-Z0-9_-]{5,32}(?:\.html)?",link))
+
+
+class FileCard(HTMLParser):
+    """Metadata shown above the mirror's human check. Ignore promotions and scripts."""
+    def __init__(self):
+        super().__init__()
+        self.field=None
+        self.parts=[]
+        self.sizes=set()
+
+    def handle_starttag(self,tag,attrs):
+        classes=(dict(attrs).get("class") or "").split()
+        if tag in ("p","span","div") and {"file-card-meta","dl-url"}.intersection(classes):
+            self.field=tag
+            self.parts=[]
+
+    def handle_data(self,text):
+        if self.field:
+            self.parts.append(text)
+
+    def handle_endtag(self,tag):
+        if self.field==tag:
+            text=clean(" ".join(self.parts))
+            self.sizes.update(size_label(m[0]) for m in SIZE.finditer(text))
+            self.field=None
+
+
+def mirror_details(link,body):
+    if not public_card(link):
+        return {}
+    card=FileCard()
+    card.feed(body)
+    info={"mirror":link}
+    if len(card.sizes)==1:
+        info.update(size=next(iter(card.sizes)),sizeSource="DevUploads")
+    return info

@@ -182,6 +182,8 @@ def details(channel, item):
         architectures=item.get("architectures",[]),
         advertisedSha=item.get("advertisedSha",""),
         advertisedMB=item.get("advertisedMB",""),
+        sizeLabel=item.get("sizeLabel",""),
+        attachmentBytes=item.get("size",0) if item.get("doc") else 0,
         location="Telegram attachment" if item.get("doc") else item.get("location") or next(iter(item.get("links", [])), ""),
     )
     return data

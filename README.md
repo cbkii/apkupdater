@@ -1,10 +1,10 @@
 # APKUpdater [![](https://github.com/rumboalla/apkupdater/workflows/Android%20Build/badge.svg)](https://github.com/rumboalla/apkupdater/actions?query=workflow%3A%22Android+Build%22)
 
-## Native preview 22
+## Native preview 23
 
-Start with **Home → Check for updates**. Choose **Update** on one app or **Update All** for the eligible batch. When multiple versions match, **Choose version → Use once** changes the current selection for both actions. **Prefer** saves a source without disabling other sources. Aborted and partial checks are labelled separately.
+Start with **Home → Check for updates**. Choose **Update** on one app or **Update All** for the eligible batch. When multiple versions match, **Compare → Use once** changes the current selection for both actions. **Prefer** saves a source without disabling other sources. Aborted and partial checks are labelled separately.
 
-Tap **Apps → an app → Check for updates**. Choose **Download APK** on an individual release and inspect its signing identity before opening your installer. You can remember the source, the edition or both. With companion 3.1.19 you can request a different RockMods edition directly without making it eligible for automatic installation.
+Tap **Apps → an app → Check for updates**. Choose **Download APK** on an individual release and inspect its signing identity before opening your installer. You can remember the source, the edition or both. With companion 3.1.21 you can request a different RockMods edition directly without making it eligible for automatic installation.
 
 Open **Apps → an app → Update preferences → Which releases?** to follow the installed channel, wait for a release to mature or stay one minor line behind. Preview filters against saved examples and review suggested GitHub projects without enabling another source. The optional [Debian companion](backend/README.md) supports bounded repository lookups and historical project checks. [Version rules and limitations](USER_GUIDE.md#versions--releases)
 
@@ -12,7 +12,7 @@ On a paired phone use **Home → Check one source → Manage Custom Server** for
 
 Use **Apps → Filters → Smart groups** for overlapping evidence-based views and bulk selection. Optional **On-device access** reads Magisk modules, superuser grants and Vector / LSPosed registrations locally on explicit request. Review or correct a match inside the app’s details. Classification never starts tracking or authorises a new source. The optional Debian service rotates waiting listings and resumes untried free mirrors on the next permitted check. See the [guide](USER_GUIDE.md).
 
-**Updates** shows eligible upgrades. Compare permitted older builds, rebuilt files and alternative variants under **Apps → an app → All releases & comparison**. The release menu separates the edition you want from the source that carries it. Changing the preferred source does not authorise an edition switch.
+**Updates** groups matching upgrades and other permitted releases by app. Tap **Compare** beside the file action. Green labels identify matching updates, amber calls for review and red explains a compatibility risk. Comparison files stay out of Update All and update counts. The same releases are accessible under **Apps → an app → Compare releases**. The release menu separates the edition you want from the source that carries it. Changing the preferred source does not authorise an edition switch.
 
 The queue prepares up to three files concurrently, checks each source policy again and sends APKUpdater itself last. Use **Apps → Filters → Update health** to find stale listings, skipped releases or alternatives. Set **Monitor**, **Manual**, **Update All** or **Pre-download** on an app’s source list. The optional Debian companion can prepare eligible files in advance. See the [roadmap](ROADMAP.md) for proposals that still need approval.
 

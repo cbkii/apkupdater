@@ -1,4 +1,4 @@
-# APKUpdater service 3.1.19
+# APKUpdater service 3.1.21
 
 The Debian companion is optional. A restricted SSH command starts a process for each request. There is no daemon, new listener, cron job, inbound HTTP, password exchange or shared Telegram login. One service account serves one policy owner. The package contains no profiles, signing material, downloads or channel IDs. The architecture-independent package targets Debian 13 with Python 3.11 or later and native Android build tools.
 
@@ -7,7 +7,7 @@ The Debian companion is optional. A restricted SSH command starts a process for 
 Check the release hashes first. On the Debian host run
 
 ```sh
-sudo apt install ./apkupdater-service_3.1.19_all.deb
+sudo apt install ./apkupdater-service_3.1.21_all.deb
 apkupdater-service init
 apkupdater-service doctor
 ```
@@ -177,6 +177,8 @@ All writes use a nonblocking exclusive lease, compare the current revision and c
 
 RockMods metadata comes from package-matched product pages and compatible version-specific download panels. Selected panel details are reused for six hours unless the listing or target changes. Advertised sizes, credits and features are supplementary evidence only. A page cannot change an APK identity, fingerprint or installation decision.
 
+In 3.1.21 an explicit RockMods retry can recheck the version and compatible controls during a mirror wait, at most once per minute. New free slots can progress. A human check stays in the browser. The service can read the public DevUploads file card before that check and return a validated public page for manual completion. It never saves the single-use redirect as a handoff. Size labels from the page remain distinct from verified APK bytes. A package mismatch can show the publisher’s description but cannot start a file transfer.
+
 
 ### Telegram source suggestions
 
@@ -194,3 +196,9 @@ Use **Source policies → Undo** for the last local edit. Before downgrading the
 
 ### Explicit file requests
 Preview 21 uses the optional rock4 capability for an individual RockMods download. A different advertised edition can be requested for manual review after an exact package listing match. Normal checks do not fetch another edition on their own. The restricted operation accepts the current policy revision, request ID and exactly one permitted package. It cannot take a URL, choose another provider or enable a disabled source. Signatures, package, architecture, browser limits, paid-route exclusions and installer verification still apply.
+
+### Metadata-first checks and individual downloads
+
+For normal RockMods and Telegram checks, manual apps and releases advertised at or below the installed version can appear without a browser or file transfer. Byte counts from verified files take precedence over attachment sizes and published size labels. A published version can establish a downgrade but cannot establish a safe update. The batch path still verifies plausible upgrades. Explicit pre-download settings remain in effect.
+
+Clients supporting the optional \`post4\` operation can request a particular Telegram listing with the policy token, request ID, package and server-issued post key. The key is bound to the eligible channel, post, edit, document and mirrors. The operation rechecks permissions and the cached feed without a new channel search. Edits, expired cache entries and policy changes require refreshing the listing. Transfer and account limits still apply. Use a matching client for downloads from listings.
