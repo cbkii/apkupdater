@@ -46,7 +46,7 @@ data class Review(
     val offer:Offer,val file:File,val sha:String,val report:String,val result:Assessment,
     val bundle:Boolean=false,val parts:Set<String> = emptySet(),
     val added:List<String> = emptyList(),val removed:List<String> = emptyList(),
-    val version:String="",val cert:String="",val schemes:String="",val components:String="",val splitCode:Long=0L
+    val version:String="",val cert:String="",val schemes:String="",val components:String="",val splitCode:Long=0L,val splitName:String=""
 )
 val Offer.standalone get()=local && publisher=="Local file"
 fun Tracked.canSend(o:Offer):Boolean{
@@ -62,7 +62,7 @@ fun Tracked.canSend(o:Offer):Boolean{
     val matches=rawCache()?.items.orEmpty().filter{it.pkg==o.pkg && it.revision==o.revision}
     return when{
         matches.isNotEmpty()->matches.any{Policies.rank(it)!=Int.MAX_VALUE && !skipped(it)}
-        else->rules.none {it.exclusive.isNotEmpty() || it.mode in listOf("selected","developer","modified")}
+        else->rules.none {it.onlySource.isNotEmpty() || it.onlyVariant.isNotEmpty() || it.excludedVariants.isNotEmpty() || it.exclusive.isNotEmpty() || it.mode in listOf("selected","developer","modified")}
     }
 }
 @Suppress("DEPRECATION")
@@ -98,6 +98,8 @@ fun Tracked.confirmPending(pkg:String):Boolean {
     }
     state.edit().putString("via:$sha",state.getString("$key:origin","")).remove("$key:origin").apply()
     rememberInstall(pkg,"${System.currentTimeMillis()} $sha")
+    baseline(pkg,rawCache()?.items.orEmpty())
+    scheduleSync()
     state.edit().remove(key).remove("$key:parts").remove("$key:since").apply()
     return true
 }
@@ -183,6 +185,7 @@ private fun Tracked.bundleReview(o:Offer,file:File,hash:String,current:PackageIn
     var count=0
     var signer:String?=null
     var bases=0
+    val baseVersions=mutableSetOf<String>()
     val hashes=mutableSetOf<String>()
     var expanded=0L
     ZipFile(file).use { z ->
@@ -220,7 +223,10 @@ private fun Tracked.bundleReview(o:Offer,file:File,hash:String,current:PackageIn
                     val version=ApkUtils.getLongVersionCodeFromBinaryAndroidManifest(ByteBuffer.wrap(bytes))
                     require(code<0 || code==version)
                     code=version
-                    if(app.packageManager.getPackageArchiveInfo(part.path,0)!=null)bases++
+                    app.packageManager.getPackageArchiveInfo(part.path,0)?.let {
+                        bases++
+                        it.versionName?.let(baseVersions::add)
+                    }
                 }
             } finally {part.delete()}
         }
@@ -228,7 +234,7 @@ private fun Tracked.bundleReview(o:Offer,file:File,hash:String,current:PackageIn
     require(count>=2 && bases>=1)
     val assessment=assess(current!=null && signer!=current.signer(),false,signer==PUBLIC_TEST,0,
         current!=null && code<current.code(),current?.code()==code,false,listOf("Select compatible splits in App Manager."))
-    return Review(o,file,hash,"$count verified parts · code $code",assessment,true,hashes,cert=signer.orEmpty(),splitCode=code)
+    return Review(o,file,hash,"$count verified parts · code $code",assessment,true,hashes,cert=signer.orEmpty(),splitCode=code,splitName=baseVersions.singleOrNull().orEmpty())
 }
 
 class ImportError(val explanation:String):Exception()

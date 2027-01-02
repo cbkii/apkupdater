@@ -269,7 +269,7 @@ class UpdatesViewModel(
                     val local = runCatching { updatesRepository.localReviews() }.getOrNull() ?: return@collect
                     if (!isChecking.value && (local.isNotEmpty() || state.value is UpdatesUiState.Success)) {
                         val current = state.value.updates() + state.value.skipped()
-                        setSuccess(current.filter { it.reviewOffer==null && Policies.permits(it) } + local,keepLabel=true)
+                        setSuccess(current.filter { it.reviewOffer==null && Policies.isUpgrade(it) } + local,keepLabel=true)
                     }
                 }
             }
@@ -729,7 +729,7 @@ class UpdatesViewModel(
             },refresh={ u->
                 withContext(Dispatchers.IO){
                     updatesRepository.updates(only=u.source,target=u.packageName).lastOrNull()
-                        ?.firstOrNull{it.packageName==u.packageName && Policies.permits(it)}
+                        ?.firstOrNull{it.packageName==u.packageName && Policies.isUpgrade(it)}
                 }
             },cancelStandard={downloader.cancel(it)},confirmed={ u->
                 prefs.recordInstall(u)
@@ -750,7 +750,7 @@ class UpdatesViewModel(
 
     override fun install(update:AppUpdate, uriHandler:androidx.compose.ui.platform.UriHandler,
         notificationPermission:androidx.activity.compose.ManagedActivityResultLauncher<String, Boolean>?) {
-        if(!Policies.permits(update) || Policies.book.behaviourFor(update.packageName)=="Monitor" || queue.busy)return
+        if(!Policies.isUpgrade(update) || Policies.book.behaviourFor(update.packageName)=="Monitor" || queue.busy)return
         if(update.reviewOffer!=null || (queue.configured || Policies.book.installerFor(update.packageName)!=null) && android.os.Build.VERSION.SDK_INT>=28 && !update.watched && queueable(update)){
             queue.start(listOf(update),false)
         }else super.install(update,uriHandler,notificationPermission)
@@ -816,7 +816,7 @@ class UpdatesViewModel(
 	)
 
 	/** The badge counts what still needs doing: a card already installed is done. */
-	private fun List<AppUpdate>.badgeCount() = filter { Policies.permits(it) && !it.isInstalled && !it.watched }.distinctBy { it.packageName }.size.toString()
+	private fun List<AppUpdate>.badgeCount() = filter { Policies.isUpgrade(it) && !it.isInstalled && !it.watched }.distinctBy { it.packageName }.size.toString()
 
 	/**
 	 * Publishes the result of a check.

@@ -20,6 +20,7 @@ data class Offer(
     val revision:String, val bytes:Long, val date:String, val issue:String="",
     val code:Long=0, val version:String="", val download:String="", val cert:String="", val hint:String="",val stage:String="metadata",
     val evidence:String="",val verification:String="unverified",val local:Boolean=false,val channel:Channel?=null,val facts:Facts?=null,
+    val serverVariant:String?=null,val serverState:String?=null,
     val learned:Boolean=false,val failures:Int=0,val lastSuccess:Long=0
 ) {
     val remote get() = download.isEmpty() && !local
@@ -159,7 +160,9 @@ class Tracked(context:Context) {
     fun rememberInstall(pkg:String,stamp:String) {
         prefs.edit().putString("history:"+pkg,(listOf(stamp)+history(pkg)).distinct().take(8).joinToString("\n")).apply()
     }
-    private fun sync(spec:String,profiles:Set<String>,links:List<Follow>,eligible:Set<String>?,smart:Boolean):String {
+    private fun sync(spec:String,profiles:Set<String>,links:List<Follow>,eligible:Set<String>?,level:Int):String {
+        val smart=level>=1
+        val existing=rawCache()?.items.orEmpty().groupBy{it.pkg}
         val items=JSONObject()
         for(p in profiles+links.map {it.pkg}){
             val current=installed(p) ?: continue
@@ -177,6 +180,16 @@ class Tracked(context:Context) {
             }
             val skipped=prefs.getStringSet("skips:$p",emptySet()).orEmpty().toList().takeLast(40)
             val row=JSONObject()
+            val baseline=baseline(p,existing[p].orEmpty())
+            if(level>=2){
+                val skipVariants=chain.flatMap{it.excludedVariants}.distinct()
+                row.put("installedName",current.versionName.orEmpty().take(160))
+                    .put("installedVariant",baseline?.variant.orEmpty())
+                    .put("installedSha",baseline?.sha.orEmpty())
+                    .put("variantOnly",chain.lastOrNull{it.onlyVariant.isNotBlank()}?.onlyVariant.orEmpty())
+                    .put("variantPrefer",chain.lastOrNull{it.preferredVariant.isNotBlank()}?.preferredVariant.orEmpty())
+                    .put("variantExclude",org.json.JSONArray(skipVariants))
+            }
             if(smart)row.put("behaviour",when(Policies.book.behaviourFor(p)){
                 "Monitor"->"monitor"; "Manual"->"manual"; "Pre-download"->"preload"; else->"batch"
             })
@@ -210,6 +223,7 @@ class Tracked(context:Context) {
         prefs.edit().remove("skip:${o.pkg}|${o.publisher}|${o.label}|${o.revision}").putBoolean("skip:${o.key}",!skipped(o))
             .putStringSet(key,if(skipped(o))old-o.revision else old+o.revision).apply()
         Policies.changed()
+        scheduleSync()
     }
     // A short coalesced policy write. No catalogue check or acquisition.
     fun scheduleSync(){
@@ -225,7 +239,7 @@ class Tracked(context:Context) {
                     val profiles=capabilities.getJSONArray("packages")
                     val packages=(0 until profiles.length()).map{profiles.getString(it)}.toSet()
                     Policies.protect(packages)
-                    sync(spec,packages,followed(),null,capabilities.optInt("smart")>0)
+                    sync(spec,packages,followed(),null,capabilities.optInt("smart"))
                 }.onFailure { android.util.Log.i("APKUpdater","Rules pending next check") }
             }
         }
@@ -272,7 +286,7 @@ class Tracked(context:Context) {
             val profiles=hello.getJSONArray("packages")
             val managed=(0 until profiles.length()).map { profiles.getString(it) }.toSet()
             Policies.protect(managed)
-            val token=sync(spec,managed,links,eligible,hello.optInt("smart")>0)
+            val token=sync(spec,managed,links,eligible,hello.optInt("smart"))
             val requested=managed+links.map { it.pkg }
             check(enabled && startBook==Policies.book && selection==Policies.following && enabledBefore.intersect(stores.toSet())==Policies.global().intersect(stores.toSet()) && !Thread.currentThread().isInterrupted)
             val data=if(only.isEmpty() || only in requested)
@@ -301,6 +315,7 @@ class Tracked(context:Context) {
                     r.getString("sha"),r.getLong("size"),r.getString("date"),issue,
                     r.getLong("code"),r.getString("version"),cert=r.getString("cert"),stage=r.getString("stage"),evidence=r.getString("evidence"),verification=r.getString("verification"),
                     channel=r.optJSONObject("channel")?.let{gson.fromJson(it.toString(),Channel::class.java)},
+                    serverVariant=r.optString("variant"),serverState=r.optString("eligibility"),
                     learned=r.optBoolean("learned"),failures=r.optInt("failures"),lastSuccess=r.optLong("lastSuccess"),
                     facts=r.optJSONObject("facts")?.let{gson.fromJson(it.toString(),Facts::class.java)})
                 if(issue.isBlank() && entry.stage!="monitor")require(hex64.matches(entry.revision) && hex64.matches(entry.cert) &&
@@ -323,7 +338,13 @@ class Tracked(context:Context) {
         check(!Thread.currentThread().isInterrupted && spec==server && links==followed() && Policies.book==startBook)
         check(enabled)
         val snapshot=Snapshot(if(errors.isNotEmpty() && items.none { it.issue.isBlank() }) previous?.checked ?: 0L else System.currentTimeMillis(),items.distinctBy { it.key+"|"+it.version }.map { describe(it,previous) },errors)
+        var learned=false
+        snapshot.items.groupBy{it.pkg}.forEach{(p,rows)->
+            val before=Policies.baseline(p)
+            if(baseline(p,rows)!=before)learned=true
+        }
         prefs.edit().putLong("lastAcquisition",snapshot.checked).putBoolean("tracked2",true).putString("catalog",gson.toJson(snapshot)).apply()
+        if(learned)scheduleSync()
         Policies.changed()
         snapshot
     }

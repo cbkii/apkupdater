@@ -17,7 +17,8 @@ fun Tracked.ranked(items: List<Offer>) = items.filter {
         it.verification.endsWith(" review") || it.cert==PUBLIC_TEST -> 2
         else -> 0
     }
-}.thenBy { Policies.rank(it) }.thenByDescending { it.learned }.thenByDescending { it.code })
+}.thenByDescending { o -> Policies.book.rules(o.pkg).any{it.preferredVariant==o.variantId} }
+    .thenBy { Policies.rank(it) }.thenByDescending { it.learned }.thenByDescending { it.code })
 
 fun Tracked.updatesFor(apps: List<AppInstalled>): List<AppUpdate> {
     val snapshot = refresh(eligible=apps.map { it.packageName }.toSet())
@@ -35,22 +36,13 @@ fun Tracked.cards(apps: List<AppInstalled>,snapshot: Snapshot): List<AppUpdate> 
     return snapshot.items.groupBy { it.pkg }.mapNotNull { (pkg, items) ->
         val app = inventory[pkg] ?: return@mapNotNull null
         if(Policies.book.behaviourFor(pkg)=="Monitor")return@mapNotNull null
-        val offers = ranked(items).filter { !skipped(it) && it.issue != "Installed file" &&
-            (it.code>0 || !it.remote && !it.hint.startsWith("Unchanged")) && it.actionable }
-        val best = offers.firstOrNull { it.code>app.versionCode && !it.verification.endsWith(" review") && it.cert!=PUBLIC_TEST }
-            ?: offers.firstOrNull() ?: return@mapNotNull null
-        val status = when {
-            best.issue.isNotBlank() -> "Revalidate before download"
-            best.cert==PUBLIC_TEST -> "High risk · public test key"
-            best.verification=="signer review" -> "Different signer · Android may reject"
-            best.verification.endsWith(" review") -> "Review compatibility"
-            best.code == app.versionCode -> best.hint.ifBlank{"Same code · file differs"}
-            best.code in 1 until app.versionCode -> "Older build"
-            best.code==0L -> "Verify version"
-            else -> "Newer version"
-        }
-        AppUpdate(app.name, pkg, best.version.ifBlank { best.label }, app.version,
-            best.code, app.versionCode, CustomServerSource, iconUri = app.iconUri,
+        val base=baseline(pkg,items) ?: return@mapNotNull null
+        val rules=Policies.book.rules(pkg)
+        val eligible=upgrades(items.filter{Policies.rank(it)!=Int.MAX_VALUE},base,rules).filterNot(::skipped)
+        val best=ranked(eligible).firstOrNull() ?: return@mapNotNull null
+        val status=if(best.issue.isNotBlank())"Upgrade · recheck file" else "Upgrade"
+        AppUpdate(app.name, pkg, best.version.ifBlank { best.label }, base.name,
+            best.code, base.code, CustomServerSource, iconUri = app.iconUri,
             whatsNew = listOf(best.sourceTitle, best.editionName, status, best.verification).filter(String::isNotBlank).distinct().joinToString(" · "),
             reviewOffer = best, id = ("review:" + best.key).hashCode())
     }

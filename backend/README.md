@@ -1,4 +1,4 @@
-# APKUpdater service 3.1.6
+# APKUpdater service 3.1.7
 
 The Debian companion is optional. A restricted SSH command starts a process for each request. There is no daemon, new listener, cron job, inbound HTTP, password exchange or shared Telegram login. One service account serves one policy owner. The package contains no profiles, signing material, downloads or channel IDs. The architecture-independent package targets Debian 13 with Python 3.11 or later and native Android build tools.
 
@@ -7,7 +7,7 @@ The Debian companion is optional. A restricted SSH command starts a process for 
 Check the release hashes first. On the Debian host run
 
 ```sh
-sudo apt install ./apkupdater-service_3.1.6_all.deb
+sudo apt install ./apkupdater-service_3.1.7_all.deb
 apkupdater-service init
 apkupdater-service doctor
 ```
@@ -79,7 +79,7 @@ Browser checks wait for visible, enabled public controls and respect countdowns 
 
 ## Preview 10 · installation targets and transfer policy
 
-Protocol 2 advertises `smart: 1` on `profiles2`. A compatible client sends its API level and ordered supported ABIs with each sync. A server-local profile takes precedence. Each service account has one active target and policy owner. Use separate accounts for concurrently independent devices. No phone model, serial or Telegram login needs to travel.
+Protocol 2 advertises `smart: 2` on `profiles2`. A compatible client sends its API level and ordered supported ABIs with each sync. A server-local profile takes precedence. Each service account has one active target and policy owner. Use separate accounts for concurrently independent devices. No phone model, serial or Telegram login needs to travel.
 
 ```sh
 apkupdater-service target
@@ -93,6 +93,12 @@ apkupdater-service mirrors
 Run Check after switching. Reset restores automatic selection on the next sync, with the legacy config as fallback. A changed profile invalidates the previous file grants on sync. Package metadata, ABI and signature checks still run at the destination. A developer project pattern may cover several architectures. Ambiguous equal matches need a narrower pattern. Exact direct subscriptions and tagged assets stay pinned. For unpinned configured mod assets, a unique version-number substitution can follow a changing filename. The module never infers patch parity from name similarity.
 
 Mirror statistics are private. Each release route contributes a single latest sample for 30 days, capped at 600 entries. A verified package counts once. The table separates host families, domain suffixes and numbered website slots. Two neutral pseudocounts reduce noise. Suffix history is a weak hint for new hosts only. A challenge sets a temporary host cooldown for external links. Public wait controls are respected. Complete any login or challenge yourself and import the resulting APK. A different certificate still requires individual review.
+
+## Preview 11 · eligibility before ranking
+
+The second smart capability adds the installed version name, exact installed digest when matched, separate variant preferences and exclusions to sync2. Older clients can still read the catalogue. Pre-download needs current variant evidence and a new client. A changed sync token invalidates stale writes. File grants are rechecked against the current source and variant exclusions.
+
+The client and server compare numeric version components and Android version codes independently. A lower code, a conflicting release number, an equal build, a different certificate, incompatible platform or unmatched edition cannot establish an upgrade. The catalogue retains permitted manual alternatives. The phone applies the latest local decisions again before an update reaches the installer. Do not infer patch equivalence from a matching identifier alone.
 
 ## Optional proactive cache
 

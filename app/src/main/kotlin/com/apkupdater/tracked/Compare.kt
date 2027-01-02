@@ -124,7 +124,18 @@ private fun Offer.verdict(cert:String)=when{
     val permissions=app.requestedPermissions.orEmpty().toSet()
     val cert by produceState("",pkg){value=withContext(Dispatchers.IO){store.installedSigner(pkg)}}
     val rule=Policies.book.apps[pkg]?:Rule()
-    val baseline=rows.firstOrNull{it.issue=="Installed file"}
+    val installed by produceState<InstalledEdition?>(null,pkg,rows){
+        value=withContext(Dispatchers.IO){store.baseline(pkg,rows)}
+    }
+    val rules=Policies.book.rules(pkg)
+    val eligible=installed?.let{upgrades(rows,it,rules)}.orEmpty()
+    val states=rows.associateWith{o->
+        val result=installed?.let{classify(o,it,rules)}?:ResultKind.Unverified
+        if(result==ResultKind.Upgrade && o !in eligible)ResultKind.Alternative else result
+    }
+    val baseline=rows.firstOrNull{states[it]==ResultKind.Installed}
+    if(installed!=null && rows.none{states[it]==ResultKind.Upgrade && !store.skipped(it)})
+        Text("No eligible upgrade for the installed variant",style=MaterialTheme.typography.titleSmall)
     var chosen by remember(pkg,rows){mutableStateOf(emptySet<String>())}
     val selected=rows.filter{it.key in chosen}
     var comparing by remember{mutableStateOf(false)}
@@ -143,23 +154,16 @@ private fun Offer.verdict(cert:String)=when{
             }
         }
     }
-    rows.forEachIndexed{index,o->key(o.key){
+    rows.forEach{o->key(o.key){
         val skipped=store.skipped(o)
         val checked=o.key in chosen
-        val preferred=Policies.rank(o)<0
-        val status=when{
-            skipped->"Skipped"
-            o.issue=="Installed file"->"Installed"
-            o.code==0L->"Unverified"
-            o.code>app.code()->"Newer"
-            o.code==app.code()->"Rebuild"
-            else->"Older"
-        }
+        val preferred=rule.preferredVariant==o.variantId || rule.preferredVariant.isEmpty() && Policies.rank(o)<0 && (installed?.variant.isNullOrBlank() || installed?.variant==o.variantId)
+        val status=states.getValue(o)
         OutlinedCard(Modifier.fillMaxWidth()){
             Column(Modifier.padding(horizontal=12.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Column(Modifier.weight(1f)){
-                        Text(listOf(if(preferred)"Preferred" else if(o==baseline)"Baseline" else if(index==0 && o.issue.isBlank())"Top result" else "Alternative",status).joinToString(" · "),
+                        Text(listOfNotNull(if(skipped)"Skipped" else null,if(preferred)"Preferred" else null,status.name).joinToString(" · "),
                             style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
                         Text(o.version.ifBlank{"Version unknown"},style=MaterialTheme.typography.titleLarge)
                     }
@@ -172,22 +176,39 @@ private fun Offer.verdict(cert:String)=when{
                     Box {
                         IconButton(onClick={menu=true}){Icon(Icons.Default.MoreVert,"Release options")}
                         DropdownMenu(menu,{menu=false}){
-                            val options=listOf("Prefer edition","Only this edition","Prefer source","Only this source","Ignore match",
-                                if(skipped)"Restore revision" else "Skip revision","Associate downloaded APK","Choose any file")
-                            options.forEach{opt->DropdownMenuItem(text={Text(opt)},enabled=!busy,onClick={
-                                menu=false
-                                when(opt){
-                                    "Associate downloaded APK","Choose any file"->pick(o,opt=="Choose any file")
-                                    "Restore revision","Skip revision"->skip(o)
-                                    else->change(when(opt){
-                                        "Prefer edition"->rule.copy(favourite=o.choice)
-                                        "Only this edition"->rule.copy(exclusive=o.choice,favourite=o.choice)
-                                        "Prefer source"->rule.copy(order=listOf(o.provider)+(Policies.configured(pkg)-o.provider))
-                                        "Only this source"->rule.copy(deny=rule.deny+(providers-o.provider))
-                                        else->rule.copy(ignore=rule.ignore+o.choice)
-                                    })
-                                }
-                            })}
+                            val variant=o.variantTitle
+                            val id=o.variantId
+                            val source=o.sourceTitle
+                            val options=listOf(
+                                "Prioritise $variant" to "First among matching upgrades. No edition switch.",
+                                "Restrict to $variant" to "Hide competing variants across sources.",
+                                "Prioritise $source" to "Check here first. Allow other permitted sources.",
+                                "Restrict to $source" to "No fallback to other sources.",
+                                "Exclude this variant" to "Hide future releases of $variant.",
+                                (if(skipped)"Undo skip" else "Skip this release") to "Applies to this file only.",
+                                "Import APK for this release" to "Check a file against this listing.",
+                                "Browse all files" to "Choose a file without assuming its source.")
+                            options.forEachIndexed{action,(title,note)->DropdownMenuItem(
+                                text={Column{Text(title); Note(note)}},
+                                enabled=!busy && (action !in listOf(0,1,4) || o.code>0 && o.cert.isNotBlank()) &&
+                                    (action!=5 || o.revision.isNotBlank()),
+                                onClick={
+                                    menu=false
+                                    when(action){
+                                        6,7->pick(o,action==7)
+                                        5->skip(o)
+                                        else->change(when(action){
+                                            0->rule.copy(preferredVariant=id,variantName=variant,favourite="")
+                                            1->rule.copy(preferredVariant=id,onlyVariant=id,variantName=variant,favourite="")
+                                            2->rule.copy(preferredSource=o.provider)
+                                            3->rule.copy(onlySource=o.provider,preferredSource=o.provider)
+                                            else->rule.copy(excludedVariants=rule.excludedVariants+id,
+                                                preferredVariant=rule.preferredVariant.takeUnless{it==id}.orEmpty(),
+                                                onlyVariant=rule.onlyVariant.takeUnless{it==id}.orEmpty())
+                                        })
+                                    }
+                                })
+                            }
                         }
                     }
                 }
@@ -206,8 +227,8 @@ private fun Offer.verdict(cert:String)=when{
                     Link(if(o.post.isNotBlank())"Post" else "Source",o.post.ifBlank{o.origin})
                 }
                 Section("What changed"){
-                    Note(o.hint)
-                    if(o.code>0)Text(compareBuild(app.code(),o.code,o.issue=="Installed file"))
+                    if(status==ResultKind.Upgrade)Note(o.hint)
+                    if(o.code>0)Text("Android build · ${app.code()} → ${o.code}")
                     val facts=o.facts
                     if(facts==null)Note("Review the APK to check permissions and signing.")
                     else{

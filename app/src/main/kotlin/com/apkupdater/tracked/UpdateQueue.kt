@@ -85,6 +85,13 @@ class UpdateQueue(
         return withContext(Dispatchers.IO){
             Policies.gate(u)
             val o=u.reviewOffer
+            if(o!=null){
+                val rows=store.rawCache()?.items.orEmpty().filter{it.pkg==u.packageName && Policies.rank(it)!=Int.MAX_VALUE}
+                val actual=store.baseline(u.packageName,rows)?:throw Manual("App no longer installed.")
+                if(upgrades(rows,actual,Policies.book.rules(u.packageName)).none{it.key==o.key})
+                    throw Manual("Listing changed. Check this app again.")
+            }
+            if(!Policies.isUpgrade(u))throw Manual("No matching upgrade. Open Apps for alternatives.")
             val installed=store.installed(u.packageName)?:throw ImportError("App no longer installed.")
             if(u.oldVersionCode>0 && installed.code()!=u.oldVersionCode){
                 if(u.versionCode>0 && installed.code()>=u.versionCode)throw AlreadyCurrent()
@@ -103,6 +110,15 @@ class UpdateQueue(
             val code=if(r.bundle)r.splitCode else store.app.packageManager.getPackageArchiveInfo(r.file.path,0)?.code()
             if(code==null || u.versionCode>0 && code!=u.versionCode)
                 throw ImportError("Version changed. Check for updates again.")
+            if(r.bundle && (code<=installed.code() || r.cert!=store.installedSigner(u.packageName) ||
+                    progression(installed.versionName.orEmpty(),r.splitName)?.let{it>0}!=true))
+                throw Manual("Review the split set. A matching upgrade could not be verified.")
+            if(!r.bundle){
+                val file=store.app.packageManager.getPackageArchiveInfo(r.file.path,0)
+                if(file==null || code<=installed.code() || progression(installed.versionName.orEmpty(),file.versionName.orEmpty())?.let{it>0}!=true ||
+                    r.cert!=store.installedSigner(u.packageName) || o!=null && file.versionName!=o.version)
+                    throw Manual("The APK is not a confirmed upgrade. Open Apps for alternatives.")
+            }
             if(r.report=="Installed file")throw AlreadyCurrent()
             if(bulk && code<=installed.code())throw Manual("Review separately · version code is not newer")
             if(bulk && (r.result.severity==Severity.HIGH || !r.bundle && r.result.prediction=="Compatibility uncertain"))
@@ -124,9 +140,9 @@ class UpdateQueue(
             val match=updated.items.firstOrNull {it.sourceKey==offer.sourceKey && it.actionable &&
                 !store.skipped(it) && Policies.rank(it)!=Int.MAX_VALUE}
                 ?:throw ImportError(updated.problems.firstOrNull()?:"Release unavailable. Check the source.")
-            if(match.revision!=offer.revision && (match.code<=offer.code || match.cert!=offer.cert))
+            if(match.variantId!=offer.variantId || match.revision!=offer.revision && (match.code<=offer.code || match.cert!=offer.cert))
                 throw Manual("Replacement changed. Select the new file in Details.")
-            return original.copy(versionCode=match.code,reviewOffer=match)
+            return original.copy(versionCode=match.code,version=match.version,reviewOffer=match)
         }
         val current=if(force)fresh() else original
         return try{acquire(current)}catch(e:Exception){
@@ -222,6 +238,9 @@ class UpdateQueue(
             try{
                 val intent=runInterruptible(Dispatchers.IO){
                     Policies.gate(u)
+                    if(u.reviewOffer!=null)store.baseline(u.packageName,listOf(r.offer))
+                    if(!Policies.isUpgrade(u) || u.reviewOffer!=null && r.offer.variantId!=u.reviewOffer.variantId)
+                        throw ImportError("Release or policy changed. Check again.")
                     if(Policies.book.behaviourFor(u.packageName)=="Monitor" || bulk && !Policies.batchEligible(u))throw ImportError("Update policy changed.")
                     store.installer(r,via,u.takeIf{it.reviewOffer==null})
                 }
@@ -233,7 +252,7 @@ class UpdateQueue(
             }
         }
         if(intents.isEmpty())return
-        for(u in intents.keys.toList())if(!Policies.permits(u) || Policies.book.behaviourFor(u.packageName)=="Monitor" || bulk && !Policies.batchEligible(u)){
+        for(u in intents.keys.toList())if(!Policies.isUpgrade(u) || Policies.book.behaviourFor(u.packageName)=="Monitor" || bulk && !Policies.batchEligible(u)){
             intents.remove(u)
             results[u]="Source disabled before handoff"
         }

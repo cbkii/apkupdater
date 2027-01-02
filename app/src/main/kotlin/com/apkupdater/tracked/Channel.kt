@@ -7,7 +7,7 @@ import java.util.Date
 data class Channel(
     val key:String="", val family:String="", val name:String="",val title:String="",val username:String="",
     val post:String="",val published:Long=0,val original:String="",val originalPost:String="",
-    val advertised:String="",val location:String=""
+    val advertised:String="",val location:String="",val advertisedVersion:String?=null,val build:String?=null
 ){
     val display get()=if(username.isBlank() || name=="@$username")name else "$name · @$username"
 }

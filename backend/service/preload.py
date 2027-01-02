@@ -1,7 +1,7 @@
 """One low-priority, opt-in prefetch. Never shares a browser or Telegram session."""
 import shutil, tempfile, os, time, hashlib, json, fcntl
 from common import R, CACHE, CONFIG, read, save, lease, need, target_id, sha256, checkfile, locate
-import protocol, acquisition, projects, metadata, targets, assets
+import protocol, acquisition, projects, metadata, targets, assets, variants, fingerprint
 
 STATE = R/"prefetch.json"
 
@@ -42,7 +42,7 @@ def choices(state, now, opts):
     if not 0 <= now-state.get("at",0) <= opts["freshnessHours"]*3600: return
     if state.get("target")!=target_id(): return
     for pkg,row in state.get("items",{}).items():
-        if row.get("behaviour")!="preload": continue
+        if row.get("behaviour")!="preload" or not row.get("installedName"): continue
         profile=CONFIG["apps"].get(pkg,{})
         for src in row["sources"]:
             if src=="Project" and "project" in profile:
@@ -114,7 +114,10 @@ def prepare():
         f=type(root)(temp)/(sha+".apk")
         m=metadata.read(f,CONFIG.get("sdk",35))
         need(m["pkg"]==pkg and not targets.mismatch(m,CONFIG),"incompatible")
-        if m["code"]<=row["code"] or m["cert"]==protocol.TEST or row.get("signer")!=m["cert"]:
+        candidate = dict(pkg=pkg, edition=label, sha=sha, source=src, cert=m["cert"],
+                         version=m["version"], code=m["code"], verification="signature verified",
+                         facts=fingerprint.fingerprint(f) if row.get("installedVariant") else {})
+        if variants.classify(row,candidate,protocol.TEST)!="Upgrade":
             return "Manual review required"
         with lease():
             fresh=read(protocol.POLICY)

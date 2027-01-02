@@ -46,7 +46,8 @@ fun appTags(a:AppInstalled,offers:List<Offer>,store:Tracked,updates:Set<String>)
         "App type" to buildSet{add(if(a.system)"System" else "User");if(a.updatedSystem)add("Updated system");if(a.disabled)add("Disabled")},
         "Distribution" to setOf(distribution),
         "Update status" to buildSet{
-            if(p in updates || offers.any{it.code>a.versionCode && it.issue.isEmpty() && !store.skipped(it)})add("Update available")
+            if(p in updates || Policies.baseline(p)?.let{base->base.code==a.versionCode && base.name==a.version && !paused && !Policies.ignored(p) && Policies.book.behaviourFor(p)!="Monitor" &&
+                upgrades(offers.filter{Policies.rank(it)!=Int.MAX_VALUE},base,rules).any{!store.skipped(it)}}==true)add("Update available")
             if(offers.any{it.code==a.versionCode && it.code>0 && it.issue.isEmpty()})add("Changed rebuild")
             if(offers.any{it.verification.contains("review")})add("Review required")
             if(offers.any{it.issue.isNotEmpty() && it.issue!="Installed file" && it.stage!="empty"})add("Failed check")

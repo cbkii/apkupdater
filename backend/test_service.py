@@ -33,6 +33,52 @@ class Tests(unittest.TestCase):
             self.row.update(ignore=[], sources=["Telegram"])
             self.assertFalse(refresh(101))
 
+    def test_classify_before_selecting(self):
+        import variants
+        candidate = dict(pkg=pkg, source="Mod asset", edition="Publisher", code=9000,
+                         version="591.2.0.61.56", cert="c"*64, sha="d"*64,
+                         verification="signature verified")
+        identity=variants.identity(candidate)
+        rule=dict(self.row,code=8000,signer=candidate["cert"], installedName="591.1.0.61.56",
+                  installedVariant=identity, variantOnly="",variantPrefer=identity,
+                  installedSha="a"*64, variantExclude=[])
+        def status(**changes):
+            return variants.classify(rule, dict(candidate, **changes),p.TEST)
+        self.assertEqual(status(), "Upgrade")
+        self.assertEqual(status(sha=rule["installedSha"]), "Installed")
+        self.assertEqual(status(version="583.0.0.39.55",code=2100000000), "Downgrade")
+        self.assertEqual(status(code=7999), "Downgrade")
+        self.assertEqual(status(version="591.1.0.61.56"), "Rebuild")
+        self.assertEqual(status(code=8000), "Rebuild")
+        self.assertEqual(status(version="591.2.0-beta"), "Alternative")
+        self.assertEqual(status(cert="a"*64), "Alternative")
+        self.assertEqual(status(edition="Another edition"), "Alternative")
+        self.assertEqual(status(channel={"build":"9001"}), "Alternative")
+        self.assertEqual(status(channel={"advertisedVersion":"550.0"}), "Alternative")
+        self.assertEqual(status(source="RockMods"), "Upgrade")
+        rule.update(variantPrefer="b"*64)
+        self.assertEqual(status(), "Alternative")
+        self.assertEqual(status(edition="Another edition"), "Alternative")
+
+    def test_variant_policy_sync_rechecks_cached_grants(self):
+        import variants
+        key=variants.identity(dict(pkg=pkg,edition="Test"))
+        self.row.update(installedName="1.8",installedVariant=key,installedSha="a"*64,
+                        variantOnly=key,variantPrefer=key,variantExclude=[])
+        token=self.sync()["token"]
+        obj=dict(at=int(p.time.time()),pkg=pkg,source="Mod asset",label="Test",link="",variant=key)
+        save(p.INDEX,dict(token=token,files={"f"*64:obj}))
+        self.row.update(variantExclude=[key],variantOnly="",variantPrefer="")
+        new=self.sync(token)["token"]
+        self.assertNotEqual(new,token)
+        self.assertEqual(read(p.INDEX)["files"],{})
+        self.assertEqual(self.sync(new)["token"], new)
+        self.row.update(variantExclude=[])
+        self.assertTrue(self.sync(token)["conflict"])
+        self.assertEqual(read(p.POLICY)["items"][pkg]["variantExclude"],[key])
+        self.row.update(installedSha="not a checksum")
+        with self.assertRaises(ValueError): self.sync(new)
+
     def test_channel_switches(self):
         a = dict(name="release1", id=12345, source="Telegram")
         b = dict(name="release2", id=12346, source="Telegram")
@@ -246,7 +292,10 @@ class Tests(unittest.TestCase):
 
     def test_preparation(self):
         import preload, common
-        self.row.update(behaviour="preload",signer="a"*64)
+        import variants
+        vid=variants.identity(dict(pkg=pkg,edition="Test"))
+        self.row.update(behaviour="preload",signer="a"*64,installedName="1.0",installedVariant=vid,
+                        installedSha="",variantOnly="",variantPrefer="",variantExclude=[])
         self.sync()
         record=read(p.POLICY)
         now=p.time.time()
@@ -259,7 +308,7 @@ class Tests(unittest.TestCase):
             return sha
         o=dict(url="https://example.org/test",sha=sha,stamp="1",size=len(raw),edition="sample",page="link")
         with patch.object(assets,"release",return_value=o),patch.object(acquisition,"fetch",side_effect=get), \
-             patch.object(metadata,"read",return_value=dict(pkg=pkg,code=4,cert=self.row["signer"])):
+             patch.object(preload.fingerprint,"fingerprint",return_value={}),patch.object(metadata,"read",return_value=dict(pkg=pkg,code=4,version="2.0",cert=self.row["signer"])):
             self.assertIn("Prepared",preload.run())
             self.assertIn("Recently",preload.run())
             self.assertFalse(preload.claim(dict(o,stamp="2")))

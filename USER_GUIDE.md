@@ -1,6 +1,6 @@
-# APKUpdater · Preview 10
+# APKUpdater · Preview 11
 
-Install the signed **APKUpdater-Tracked-preview10.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
+Install the signed **APKUpdater-Tracked-preview11.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
 
 ## Everyday use
 
@@ -69,7 +69,15 @@ Under **Pairing and GitHub assets**, paste a GitHub release page to browse APKs 
 - The release browser requests public metadata directly. A paired check delegates acquisition and inspection to the server. Unpaired GitHub checks use the phone and compare GitHub digests or, when missing, asset ID, timestamp and size. Replacements without a digest or changed metadata can be missed.
 - No file is executed during inspection. A changed file at the same Android version code may be a rebuild. Different DEX hashes alone cannot establish the runtime effect.
 
-Open a release menu to prefer or restrict an edition or source, skip a revision or ignore a match. Use **History → Reset match decisions** to clear preferences and skips. Explicit source switches and ordering remain editable separately.
+### Choose a variant and a source independently
+
+Open **Apps → Details** and tap the menu beside a release. **Prioritise** puts that variant or source first. **Restrict** excludes competitors. **Exclude this variant** persists across revisions. **Skip this release** applies only to those bytes. Undo it in the release menu. Use **Reset matching rules** to clear the app’s match settings or **History → Reset match decisions** to clear skips too. App-level tracking and provider switches remain separate.
+
+The installed file anchors an edition when a matching catalogue digest is available. A different variant stays a manual choice, even if you prioritise its source. If the preferred variant is absent, check the app again later. Switching publishers, signers or release tracks may require a manual decision.
+
+A higher Android code cannot turn a lower release version into an upgrade. A reused code, unchanged numeric version, incompatible signer, ambiguous file or unknown modified edition stays outside the automatic queue. **Apps → Details** keeps permitted alternatives available for manual download and review. The standard sources use their listing evidence first. The verified queue checks the actual APK again before handoff.
+
+Keep the Debian companion updated for two-way variant rules. During an outage the phone continues applying saved rules. Check Custom Server after reconnecting. Only replace server rules on a conflict if the local choices should win.
 
 Each configured broadcast has a stable identity, even if the public handle changes. Settings use cached titles and handles where available. **Post** opens the release in Telegram when the server can confirm the reference. A private post requires access through your own Telegram account. A publisher or original post may be unavailable when forward details were hidden. Historical mirror downloads without an exact match retain their source link only.
 

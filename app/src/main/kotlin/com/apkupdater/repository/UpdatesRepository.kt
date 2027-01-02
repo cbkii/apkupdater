@@ -20,7 +20,6 @@ import com.apkupdater.data.ui.Source
 import com.apkupdater.prefs.Prefs
 import com.apkupdater.util.AppJournal
 import com.apkupdater.util.WatchList
-import com.apkupdater.util.isVersionDowngrade
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import com.apkupdater.tracked.cards
@@ -205,7 +204,7 @@ class UpdatesRepository(
                         // favor of GitHub/F-Droid for direct install).
                         emit(found.filter(Policies::permits)
                             .filter{Policies.book.behaviourFor(it.packageName)!="Monitor"}
-                            .filter { it.reviewOffer != null || it.oldVersionCode>0 && it.versionCode>it.oldVersionCode || !isVersionDowngrade(it.oldVersion, it.version) }
+                            .filter { it.packageName in watched || Policies.isUpgrade(it) }
                             .mapNotNull { update ->
                                 val seen = watched[update.packageName] ?: return@mapNotNull update
                                 // The version already seen, from a source that compares by name

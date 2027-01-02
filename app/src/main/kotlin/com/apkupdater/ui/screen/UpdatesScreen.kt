@@ -222,9 +222,9 @@ fun UpdatesScreen(
 		}.onSuccess {
 			// Installed apps only (build 193): the watched ones have the other side of the switch.
 			UpdatesScreenSuccess(
-				viewModel, it.updates.filter { u -> !u.watched && Policies.permits(u) }, onRefresh, firstItemFocus, isTv, notificationPermission,
+				viewModel, it.updates.filter { u -> !u.watched && Policies.isUpgrade(u) }, onRefresh, firstItemFocus, isTv, notificationPermission,
 				only = it.only, onCheck = onCheck, refreshFocus = refreshFocus,
-				skipped = if (showSkipped) it.skipped.filter { u -> !u.watched && Policies.permits(u) } else emptyList()
+				skipped = if (showSkipped) it.skipped.filter { u -> !u.watched && Policies.isUpgrade(u) } else emptyList()
 			)
 		}
 	}
@@ -232,7 +232,7 @@ fun UpdatesScreen(
 		// The watched side has no Idle or Error of its own: it always has its rows to show, the
 		// apps followed, whether or not a check has been run.
 		if (state is UpdatesUiState.Loading) UpdatesScreenLoading()
-		else WatchedScreen(viewModel, state.updates().filter { it.watched && Policies.permits(it) }, onRefresh, isTv, notificationPermission, refreshFocus)
+		else WatchedScreen(viewModel, state.updates().filter { it.watched && Policies.isUpgrade(it) }, onRefresh, isTv, notificationPermission, refreshFocus)
 	}
 	// Swiped between on a phone (build 196, asked for by Dmitry). Not on a TV: there is no finger,
 	// and a pager between the switch and the cards would be one more thing for the D-pad to fight.
@@ -282,7 +282,7 @@ private fun ColumnScope.SwipeableSides(
 fun WatchedSwitch(viewModel: UpdatesViewModel) {
 	val watched = viewModel.watched.collectAsStateWithLifecycle().value
 	Policies.epoch.collectAsStateWithLifecycle().value
-	val cards = viewModel.state().collectAsStateWithLifecycle().value.updates().filter(Policies::permits)
+	val cards = viewModel.state().collectAsStateWithLifecycle().value.updates().filter(Policies::isUpgrade)
 	val showWatched = viewModel.showWatched.collectAsStateWithLifecycle().value
 	val watchedCards = cards.filter { it.watched }
 	if (watched.isEmpty() && watchedCards.isEmpty()) {

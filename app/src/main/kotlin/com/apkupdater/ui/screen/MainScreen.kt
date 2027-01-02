@@ -629,7 +629,7 @@ fun NavHost(
 	composable(Screen.Apps.route) {
 		val progress=updatesViewModel.state().collectAsStateWithLifecycle().value
         val known=(progress as? com.apkupdater.data.ui.UpdatesUiState.Success)?.updates.orEmpty()
-            .filter{it.reviewOffer==null}.map{it.packageName}.toSet()
+            .filter{it.reviewOffer==null && com.apkupdater.tracked.Policies.isUpgrade(it)}.map{it.packageName}.toSet()
         AppsScreen(appsViewModel,known) { app ->
 			// A package name is dotted and has no spaces, which SearchRepository routes
 			// straight to a by-package lookup instead of through search ranking — the exact

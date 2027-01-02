@@ -148,7 +148,7 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
         s in groupDefaults && s in active->"App override · On"
         else->""
     }
-    fun exclusive(s:String)=targets.any {p->draft.apps[p]?.exclusive?.let{it.isNotEmpty() && it.substringBefore("|")!=s}==true}
+    fun exclusive(s:String)=targets.any {p->draft.apps[p]?.let{r->listOf(r.exclusive,r.onlySource).any{it.isNotEmpty() && it.substringBefore("|")!=s}}==true}
     fun toggle(s:String,on:Boolean){
         if(global || on && s !in enabled){
             if(s in stores)enabledStores=if(on)enabledStores+s else enabledStores-s
@@ -179,7 +179,7 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
                     title={Text("Enable "+displayName(confirm)+"?")},
                     text={Text(buildString {
                         if(confirm !in enabled)append("This also enables the provider globally for other tracked apps whose rules allow it. ")
-                        if(exclusive(confirm))append("This clears the conflicting exclusive edition for your selection. ")
+                        if(exclusive(confirm))append("This clears the conflicting source restriction for your selection. ")
                         append("Nothing changes until you save.")
                     })},
                     confirmButton={TextButton(onClick={toggle(confirm,true);confirm=""}){Text("Enable on save")}},
@@ -231,7 +231,7 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
                     },move={s,delta->
                         val order=orderMove(order,s,delta)
                         draft=if(global)draft.copy(order=order)
-                        else draft.copy(apps=draft.apps+targets.associateWith {p->(draft.apps[p]?:Rule()).copy(order=order)})
+                        else draft.copy(apps=draft.apps+targets.associateWith {p->(draft.apps[p]?:Rule()).copy(order=order,preferredSource="")})
                     },toggle={s,on->
                         when {
                             !global && on && (s !in enabled || exclusive(s))->confirm=s

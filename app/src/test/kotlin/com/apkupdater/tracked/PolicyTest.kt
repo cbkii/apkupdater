@@ -91,6 +91,9 @@ class PolicyTest {
         assertFalse(Policies.batchEligible(u))
         assertThrows(IllegalStateException::class.java){Policies.gate(u)}
         doReturn(q).`when`(u).packageName
+        assertFalse(Policies.batchEligible(u))
+        doReturn("1.0").`when`(u).oldVersion
+        doReturn("1.1").`when`(u).version
         assertTrue(Policies.batchEligible(u))
         Policies.change(q,Rule(behaviour="Manual"))
         assertFalse(Policies.batchEligible(u))
@@ -101,11 +104,14 @@ class PolicyTest {
         Policies.inventory(setOf(p))
         Policies.track(setOf(p),true)
         val release=Offer(p,"Project","Example","https://example.org/","a".repeat(64),88,"",
-            code=8,cert="f".repeat(64),verification="signature verified")
+            code=8,version="8.1",cert="f".repeat(64),verification="signature verified")
+        Policies.bind(p,InstalledEdition("7.2",7,release.cert))
         fun card(src:Source,offer:Offer?=null)=mock(AppUpdate::class.java).also{
             doReturn(p).`when`(it).packageName
             doReturn(src).`when`(it).source
             doReturn(offer).`when`(it).reviewOffer
+            doReturn("7.2").`when`(it).oldVersion
+            doReturn("8.1").`when`(it).version
             doReturn(7L).`when`(it).oldVersionCode
             doReturn(8L).`when`(it).versionCode
         }
@@ -118,6 +124,51 @@ class PolicyTest {
         assertSame(standard,Policies.batchChoice(listOf(server,standard)))
         val tags=health(listOf(release,release.copy(failures=3,stage="mirror",issue="retry")),0){false}
         assertTrue(tags.containsAll(setOf("Check mirrors","Repeated failures","Alternative available")))
+    }
+
+    @Test fun eligibilityBeforeRankAndPersistentIdentity(){
+        val release=Offer(p,"Mod asset","Original","https://example.org/a","1".repeat(64),77,"",
+            code=11,version="591.2.0.61.56",cert="a".repeat(64),verification="signature verified")
+        val edition=release.variantId
+        val base=InstalledEdition("591.1.0.61.56",10,release.cert,9,edition,"Original","2".repeat(64),listOf("arm64-v8a"))
+        val competitor=release.copy(label="Different edition",revision="3".repeat(64))
+        val rule=Rule(preferredVariant=edition)
+        Policies.bind(p,base)
+        Policies.change(p,rule)
+        Policies.load(prefs)
+        assertEquals(base,Policies.baseline(p))
+        assertEquals(rule,Policies.book.apps[p])
+        val rules=Policies.book.rules(p)
+        val downgrade=competitor.copy(version="583.0.0.39.55",code=999999)
+        assertEquals(ResultKind.Downgrade,classify(downgrade,base,rules))
+        assertEquals(ResultKind.Downgrade,classify(release.copy(code=9),base,rules))
+        assertEquals(ResultKind.Rebuild,classify(release.copy(code=10),base,rules))
+        assertEquals(ResultKind.Rebuild,classify(release.copy(version=base.name),base,rules))
+        assertEquals(ResultKind.Alternative,classify(release.copy(cert="f".repeat(64)),base,rules))
+        assertEquals(ResultKind.Alternative,classify(release.copy(facts=Facts(abi=listOf("x86"))),base,rules))
+        assertEquals(ResultKind.Alternative,classify(competitor,base,listOf(Rule(preferredVariant=competitor.variantId))))
+        assertTrue(upgrades(listOf(downgrade,competitor),base,rules).isEmpty())
+        assertEquals(listOf(release),upgrades(listOf(competitor,release),base,rules))
+        assertTrue(upgrades(listOf(release,release.copy(revision="4".repeat(64))),base,rules).isEmpty())
+        assertTrue(upgrades(listOf(release),base,listOf(rule.copy(excludedVariants=setOf(edition)))).isEmpty())
+        assertEquals(edition,release.copy(origin="https://example.org/b",publisher="RockMods").variantId)
+        assertNotEquals(edition,competitor.variantId)
+    }
+
+    @Test fun competingBroadcastsDoNotReplaceAnInstalledBeta(){
+        val c=Channel(key="tg:12345",advertised="beta · premium · arm64")
+        val o=Offer(p,c.key,"Broadcast","https://example.org/","a".repeat(64),77,"",
+            code=5459,version="6.10.0-beta",cert="b".repeat(64),verification="signature verified",channel=c)
+        val base=InstalledEdition("6.8.2-beta",5458,o.cert,1,o.variantId)
+        val rule=Rule(preferredVariant=o.variantId)
+        val wrong=o.copy(channel=c.copy(advertised="beta · lite"))
+        assertTrue(upgrades(listOf(wrong),base,listOf(rule)).isEmpty())
+        assertEquals(listOf(o),upgrades(listOf(wrong,o),base,listOf(rule)))
+        assertTrue(upgrades(listOf(o.copy(serverVariant="e".repeat(64))),base,listOf(rule)).isEmpty())
+        assertTrue(upgrades(listOf(o.copy(channel=c.copy(advertisedVersion="5.9.0"))),base,listOf(rule)).isEmpty())
+        assertNull(progression("1.0","unknown"))
+        assertTrue(progression("6.8.2","6.10.0")!!>0)
+        assertEquals(0,progression("v1.02.0","1.2"))
     }
 
     @Before fun setup(){Policies.load(prefs)}
@@ -314,6 +365,8 @@ class PolicyTest {
     @Test fun batchUsesPolicyThenInstalledProvenance(){
         fun choice(provider:Source)=mock(AppUpdate::class.java).also {
             doReturn(p).`when`(it).packageName
+            doReturn("1.1").`when`(it).version
+            doReturn("1.0").`when`(it).oldVersion
             doReturn(provider).`when`(it).source
             doReturn("Play").`when`(it).installedFrom
         }
@@ -335,10 +388,14 @@ class PolicyTest {
             doReturn(offer).`when`(it).reviewOffer
             doReturn(p).`when`(it).packageName
             doReturn(1L).`when`(it).oldVersionCode
+            doReturn("1.0").`when`(it).oldVersion
+            doReturn("2.0").`when`(it).version
+            doReturn(2L).`when`(it).versionCode
             doReturn(if(offer==null)GitHubSource else CustomServerSource).`when`(it).source
         }
         val offer=Offer(p,"Project","Publisher","","b".repeat(64),100,"",code=2,
-            cert="a".repeat(64),verification="signature verified")
+            cert="a".repeat(64),verification="signature verified",version="2.0")
+        Policies.bind(p,InstalledEdition("1.0",1,offer.cert))
         val store=card(null)
         val stale=card(offer.copy(issue="Stale • retry repository"))
         assertSame(stale,Policies.batchChoice(listOf(store,stale)))

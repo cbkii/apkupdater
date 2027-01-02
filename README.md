@@ -1,6 +1,8 @@
 # APKUpdater [![](https://github.com/rumboalla/apkupdater/workflows/Android%20Build/badge.svg)](https://github.com/rumboalla/apkupdater/actions?query=workflow%3A%22Android+Build%22)
 
-## Native preview 10
+## Native preview 11
+
+**Updates** shows eligible upgrades. Compare permitted older builds, rebuilt files and alternative variants under **Apps → Details**. The release menu separates the edition you want from the source that carries it. Changing the preferred source does not authorise an edition switch.
 
 The queue prepares up to three files concurrently, checks each source policy again and sends APKUpdater itself last. Use **Apps → Filters → Update health** to find stale listings, skipped releases or alternatives. Set **Monitor**, **Manual**, **Update All** or **Pre-download** on an app’s source list. The optional Debian companion can prepare eligible files in advance. See the [roadmap](ROADMAP.md) for proposals that still need approval.
 

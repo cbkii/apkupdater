@@ -83,8 +83,8 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL }
     }
     fun update(p:String,rule:Rule) {
         Policies.change(p,rule)
-        snapshot=snapshot?.let {it.copy(items=it.items.filter { o-> Policies.rank(o)!=Int.MAX_VALUE })}
-        message="Saved locally. Check to sync decisions."
+        snapshot=store.cache()
+        message="Saved on this device. Sync pending if connected."
         revision++
     }
     fun back(){
@@ -240,8 +240,12 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL }
                     Card(Modifier.fillMaxWidth()){
                         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
                             Text(name,style=MaterialTheme.typography.titleLarge)
-                            Text("Installed · "+(store.installed(pkg)?.versionName?:"Unknown")+" · "+(rows.firstOrNull{it.issue=="Installed file"}?.editionName?:"Edition unknown"),style=MaterialTheme.typography.bodyMedium)
+                            Text("Installed · "+(store.installed(pkg)?.versionName?:"Unknown")+" · "+(Policies.baseline(pkg)?.title?.takeIf{it.isNotBlank()} ?: rows.firstOrNull{it.issue=="Installed file"}?.editionName?:"Edition unknown"),style=MaterialTheme.typography.bodyMedium)
                             Text(if(allowed.isEmpty())"Paused or excluded" else if(rule.favourite.isNotEmpty())"Preferred • "+displayName(rule.favourite.substringBefore("|")) else "Priority · "+displayName(allowed.first()),color=MaterialTheme.colorScheme.primary)
+                            if(rule.preferredVariant.isNotEmpty())Text((if(rule.onlyVariant.isNotEmpty())"Only variant · " else "Preferred variant · ")+rule.variantName)
+                            if(rule.preferredSource.isNotEmpty())Text((if(rule.onlySource.isNotEmpty())"Only source · " else "Preferred source · ")+displayName(rule.preferredSource))
+                            if(rule.excludedVariants.isNotEmpty())Text("Excluded variants · "+rule.excludedVariants.size)
+                            if(rule!=rule.clearMatch())TextButton(enabled=!busy,onClick={update(pkg,rule.clearMatch())}){Text("Reset matching rules")}
                             Row {
                                 TextButton(enabled=!busy,onClick={expanded=!expanded}){Text(if(expanded)"Less" else "History")}
                                 TextButton(enabled=!busy,onClick={store.toggle("pin:$pkg");revision++}){Text(if(pinned)"Resume" else "Pause")}
@@ -262,7 +266,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL }
                                     val hash=it.substringAfter(" ").substringBefore(" ")
                                     Text("Confirmed · "+whenText+" · "+displayName(prefs.getString("via:$hash",hash.take(12)).orEmpty()),style=MaterialTheme.typography.bodySmall)
                                 }
-                                TextButton(enabled=!busy,onClick={store.resetSkipped(pkg);update(pkg,rule.copy(favourite="",exclusive="",ignore=emptySet()))}){Text("Reset match decisions")}
+                                TextButton(enabled=!busy,onClick={store.resetSkipped(pkg);update(pkg,rule.clearMatch())}){Text("Reset match decisions")}
                             }
                             if(rows.isEmpty())Text(if(pkg !in Policies.managed)"Add a GitHub asset or configure a server source for this app." else if(snap==null)"Not checked yet" else "No eligible release in this check")
                         }

@@ -17,7 +17,9 @@ data class Rule(
     val order:List<String> = emptyList(), val favourite:String="",val exclusive:String="",
     val ignore:Set<String> = emptySet(),
     val sourceOverrides:Set<String> = emptySet(),
-    val behaviour:String=inherited, val installer:String=inherited
+    val behaviour:String=inherited, val installer:String=inherited,
+    val preferredVariant:String="", val onlyVariant:String="", val variantName:String="",
+    val excludedVariants:Set<String> = emptySet(), val preferredSource:String="", val onlySource:String=""
 )
 data class Group(val packages:Set<String> = emptySet(), val rule:Rule=Rule())
 data class Book(val schema:Int=2, val groups:Map<String,Group> = emptyMap(),
@@ -37,11 +39,12 @@ data class Book(val schema:Int=2, val groups:Map<String,Group> = emptyMap(),
             groups=groups.mapValues{it.value.copy(rule=it.value.rule.convert())},apps=apps.mapValues{it.value.convert()})
     }
     fun rules(pkg:String)=groups.values.filter {pkg in it.packages}.map {it.rule}+listOfNotNull(apps[pkg])
-    fun priority(pkg:String)=((rules(pkg).asReversed().flatMap {Channels.expand(it.order)}+Channels.expand(order)+providers).distinct()).filter{it in providers}
+    fun priority(pkg:String)=((listOfNotNull(rules(pkg).lastOrNull{it.preferredSource.isNotBlank()}?.preferredSource)+rules(pkg).asReversed().flatMap {Channels.expand(it.order)}+Channels.expand(order)+providers).distinct()).filter{it in providers}
     fun sources(pkg:String,tracked:Boolean=false):List<String> {
         val chain=rules(pkg)
         val priority=priority(pkg)
         return priority.filter { s ->
+            if(chain.any{it.onlySource.isNotBlank() && it.onlySource!=s})return@filter false
             val family=Channels.names[s]?.family
             if(s in disabled || family in disabled && family!="RockMods")return@filter false
             // Only an explicit per-app decision overrides an inherited source default.
@@ -77,6 +80,9 @@ data class Book(val schema:Int=2, val groups:Map<String,Group> = emptyMap(),
         (apps.values+groups.values.map {it.rule}).forEach {r ->
             require(r.behaviour in behaviours+inherited && r.installer in installerOptions+inherited)
             require(r.mode in modes && (r.allow+r.deny+r.order+r.sourceOverrides).all(Channels::valid))
+            require(r.excludedVariants.size<=80 && r.variantName.length<=100)
+            require((r.excludedVariants+listOf(r.preferredVariant,r.onlyVariant)).all{it.isEmpty() || Tracked.hex64.matches(it)})
+            require(listOf(r.preferredSource,r.onlySource).all{it.isEmpty() || Channels.valid(it)})
             require(r.favourite.length<=512 && r.exclusive.length<=512 && r.ignore.all {it.length<=512})
         }
         return this
@@ -125,7 +131,11 @@ object Policies {
     @Volatile private var storePrefs:com.apkupdater.prefs.Prefs?=null
     @Volatile private var switches:Set<String> = providers.toSet()
     private var onEdit:()->Unit = {}
+    @Volatile private var inventoryVersions:Map<String,com.apkupdater.data.ui.AppInstalled> = emptyMap()
     fun inventory(pkgs:Set<String>){installed=pkgs}
+    fun versions(apps:List<com.apkupdater.data.ui.AppInstalled>){
+        inventoryVersions=apps.associateBy{it.packageName}
+    }
     fun ignored(pkg:String)=pkg in installed && pkg !in following
     fun active(pkg:String)=!ignored(pkg) && !invalid && !prefs.getBoolean("pin:$pkg",false)
     fun global()=switches - book.disabled
@@ -168,6 +178,8 @@ object Policies {
     fun changed(){epoch.value++}
     fun init(c:Context)=load(c.getSharedPreferences("tracked",Context.MODE_PRIVATE))
     @Synchronized internal fun load(storage:android.content.SharedPreferences) {
+        baselines.clear()
+        inventoryVersions=emptyMap()
         prefs=storage
         serverName=prefs.getString("serverLabel","Custom Server")?:"Custom Server"
         runCatching{Channels.read(storage.getString("channels5","[]")!!)}.onFailure{Channels.read("[]")}
@@ -201,7 +213,18 @@ object Policies {
     }
     fun previous()=prefs.getString("before2",null)?.let {PolicyCodec.read(it)}
     fun change(pkg:String,rule:Rule)=save(book.copy(apps=book.apps+(pkg to rule)))
-    fun configured(pkg:String)=book.sources(pkg,pkg in managed).filter {it in switches}
+    private val baselines=java.util.concurrent.ConcurrentHashMap<String,InstalledEdition>()
+    fun baseline(pkg:String):InstalledEdition? = baselines[pkg] ?: prefs.getString("edition:$pkg",null)?.let {
+        runCatching{PolicyCodec.gson.fromJson(it,InstalledEdition::class.java)}.getOrNull()?.also { b->baselines[pkg]=b }
+    }
+    @Synchronized fun bind(pkg:String,b:InstalledEdition){
+        check(prefs.edit().putString("edition:$pkg",PolicyCodec.gson.toJson(b)).commit())
+        baselines[pkg]=b
+    }
+    fun configured(pkg:String):List<String>{
+        val preferred=book.rules(pkg).lastOrNull{it.preferredSource.isNotEmpty()}?.preferredSource
+        return book.sources(pkg,pkg in managed).filter{it in switches}.sortedBy{it!=preferred}
+    }
     fun sources(pkg:String)=if(!active(pkg)) emptyList() else configured(pkg)
     fun allows(pkg:String,s:String)=s in sources(pkg)
     fun <T> eligible(items:List<T>, source:String, packageOf:(T)->String) =
@@ -215,17 +238,38 @@ object Policies {
         require(allowed.all { it.packageName==pkg })
         val order=Channels.expand(book.rules(pkg).asReversed().flatMap{it.order}+book.order)
         return allowed.minWithOrNull(compareBy<AppUpdate>{
-            if(it.reviewOffer?.let(::rank)==-1)-1 else order.indexOf(it.reviewOffer?.provider ?: it.source.name)
+            val provider=it.reviewOffer?.provider ?: it.source.name
+            if(book.rules(pkg).any{rule->rule.preferredSource==provider}) -2
+            else if(it.reviewOffer?.let(::rank)==-1)-1 else order.indexOf(provider)
                 .takeIf{index->index>=0} ?: Int.MAX_VALUE
         }.thenByDescending{it.reviewOffer?.learned==true || it.installedFrom==it.source.name}
             .thenByDescending{it.versionCode})
     }
     fun batchEligible(u:AppUpdate):Boolean {
-        if(!permits(u) || book.behaviourFor(u.packageName) !in listOf("Update All","Pre-download"))return false
+        if(u.watched || !isUpgrade(u) || book.behaviourFor(u.packageName) !in listOf("Update All","Pre-download"))return false
         val o=u.reviewOffer?:return u.versionCode<=0 || u.oldVersionCode<=0 || u.versionCode>u.oldVersionCode
         return o.actionable && (o.code==0L || o.code>u.oldVersionCode) &&
             !o.verification.endsWith(" review") && o.cert!=PUBLIC_TEST &&
             !prefs.getBoolean("pin:"+u.packageName,false)
+    }
+    fun isUpgrade(u:AppUpdate):Boolean {
+        if(!permits(u) || book.behaviourFor(u.packageName)=="Monitor")return false
+        if(u.watched)return true
+        val pkg=u.packageName
+        val rules=book.rules(pkg)
+        val current=inventoryVersions[pkg]
+        if(current!=null && (u.oldVersionCode>0 && current.versionCode!=u.oldVersionCode ||
+            u.oldVersion.isNotBlank() && current.version!=u.oldVersion))return false
+        val offer=u.reviewOffer
+        if(offer==null){
+            if(rules.any{it.onlyVariant.isNotBlank() || it.preferredVariant.isNotBlank() || it.excludedVariants.isNotEmpty()})return false
+            if(pkg in managed && baseline(pkg)?.variant?.isNotEmpty()==true)return false
+            return standardUpgrade(u)
+        }
+        val base=baseline(pkg)?:return false
+        if(current!=null && current.lastUpdateTime!=base.at)return false
+        return u.versionCode==offer.code && base.code==u.oldVersionCode && base.name==u.oldVersion &&
+            classify(offer,base,rules)==ResultKind.Upgrade
     }
     fun permits(update:AppUpdate):Boolean {
         if(update.source!=com.apkupdater.data.ui.CustomServerSource) return update.reviewOffer==null && allows(update.packageName,update.source.name)
@@ -253,8 +297,11 @@ object Policies {
     fun rank(o:Offer):Int {
         val chain=book.rules(o.pkg)
         val pos=sources(o.pkg).indexOf(o.provider)
-        if(pos<0 || chain.any {it.ignore.any{key->Channels.choice(key)==o.choice} || it.exclusive.isNotEmpty() && Channels.choice(it.exclusive)!=o.choice})return Int.MAX_VALUE
-        return if(chain.any {Channels.choice(it.favourite)==o.choice}) -1 else pos
+        if(pos<0)return Int.MAX_VALUE
+        if(o.code>0 && chain.any{it.blocksVariant(o.variantId)})return Int.MAX_VALUE
+        if(chain.any {it.ignore.any{key->Channels.choice(key)==o.choice} || it.exclusive.isNotEmpty() && Channels.choice(it.exclusive)!=o.choice})return Int.MAX_VALUE
+        return if(chain.any{it.preferredSource==o.provider}) -2
+            else if(chain.any {Channels.choice(it.favourite)==o.choice}) -1 else pos
     }
 }
 val Offer.provider:String get()=when {

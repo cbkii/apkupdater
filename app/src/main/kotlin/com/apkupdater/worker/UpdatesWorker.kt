@@ -67,7 +67,7 @@ class UpdatesWorker(
         updatesRepository.updates(scheduled=true).collect { found ->
             last = found
         }
-        val ordinary = last.filter { Policies.permits(it) && it.id !in skipped && !it.watched }
+        val ordinary = last.filter { Policies.isUpgrade(it) && it.id !in skipped && !it.watched }
         val state=applicationContext.getSharedPreferences("update-notices",0)
         val revisions=ordinary.map { it.id.toString() }.toSet()
         if (revisions.isNotEmpty() && revisions!=state.getStringSet("ordinary",emptySet())) {
@@ -77,7 +77,7 @@ class UpdatesWorker(
         // Once, from the complete answer — the flow emits after every source, and the names would
         // otherwise be re-posted nine times as the list grows.
         if (prefs.notifyWatched.get()) {
-            notification.showWatchedNotification(last.filter { it.watched && Policies.permits(it) }.map { it.name }.distinct())
+            notification.showWatchedNotification(last.filter { it.watched && Policies.isUpgrade(it) }.map { it.name }.distinct())
         }
         // Release idle connections so Android doesn't count the app as "background active"
         okHttpClient.connectionPool.evictAll()

@@ -37,6 +37,7 @@ class AppsRepository(
                 val installer = runCatching { getInstallerPackageName(info.packageName) }.getOrDefault("")
                 info.toAppInstalled(context, ignored, installer, installedFrom[info.packageName].orEmpty())
             }.sortedBy { it.name }.toList()
+        Policies.versions(apps)
         emit(Result.success(apps))
 	}.catch {
 		Log.e("AppsRepository", "Error getting apps.", it)

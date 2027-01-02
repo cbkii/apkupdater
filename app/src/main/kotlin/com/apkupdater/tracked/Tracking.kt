@@ -31,7 +31,7 @@ fun orderMove(list:List<String>,source:String,by:Int):List<String>{
     if(from<0 || from+by !in list.indices)return list
     return list.toMutableList().apply {removeAt(from);add(from+by,source)}
 }
-fun Rule.inheritSources()=copy(mode="inherit",allow=emptySet(),deny=emptySet(),order=emptyList(),sourceOverrides=emptySet())
+fun Rule.inheritSources()=copy(preferredSource="",onlySource="",mode="inherit",allow=emptySet(),deny=emptySet(),order=emptyList(),sourceOverrides=emptySet())
 fun Book.withSwitch(pkg:String,source:String,on:Boolean,managed:Boolean):Book{
     val r=apps[pkg]?:Rule()
     val allowed=sources(pkg,managed)
@@ -64,6 +64,7 @@ fun Book.editSources(targets:Set<String>,source:String,on:Boolean,managed:Set<St
         if((source in sources(pkg,pkg in managed))==on)return@mapNotNull null
         val next=if(on)old.copy(
             sourceOverrides=old.sourceOverrides+source,deny=old.deny-source,
+            onlySource=old.onlySource.takeIf{it==source}.orEmpty(),
             exclusive=old.exclusive.takeIf{it.substringBefore("|")==source}.orEmpty()
         ) else old.copy(deny=old.deny+source,sourceOverrides=old.sourceOverrides-source)
         pkg to next

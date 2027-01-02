@@ -1,7 +1,7 @@
 import base64, contextlib, datetime, hashlib, io, json, re, shutil, time, zipfile, tempfile
 from pathlib import Path
 from common import *
-import assets, metadata, routes
+import assets, metadata, routes, variants
 from free_links import approved_mirror
 
 providers = ["Telegram", "RockMods", "Other Telegram", "Mod asset", "Project", "Direct asset"]
@@ -33,10 +33,11 @@ def accept(req):
         need(pkg in packages or set(row["sources"]) <= {"Direct asset"}, "profile")
         need(re.fullmatch("[a-f0-9]{64}|", row.get("signer", "")), "signer")
         need(
-            set(row) - {"links", "signer", "individual", "behaviour"}
+            set(row) - variants.FIELDS - {"links", "signer", "individual", "behaviour"}
             == {"sources", "only", "ignore", "prefer", "skip", "code", "history"},
             "fields",
         )
+        variants.validate(row)
         need(row.get("behaviour","batch") in ("monitor","manual","batch","preload"),"behaviour")
         need(
             isinstance(row["sources"], list)
@@ -99,7 +100,7 @@ def revalidate(index, rules, token, now):
             a["file"] == label and assets.check(a) == link for a in row.get("links", [])
         ):
             continue
-        if permitted(row, src, label, sha, link):
+        if permitted(row, src, label, sha, link) and variants.allowed(row, entry.get("variant","")):
             files[sha] = dict(entry, source=src, label=label)
     return dict(token=token, files=files)
 
@@ -280,7 +281,7 @@ def recover_file(st, sha):
             continue
         pkg, source, label, link = o["pkg"], o["source"], o["edition"], o["link"]
         row = st["items"].get(pkg)
-        if not row or not permitted(row, source, label, sha, link):
+        if not row or not permitted(row, source, label, sha, link) or not variants.allowed(row, variants.identity(o)):
             continue
         if source.startswith("tg:") and not any(channels.identity(c)==source for c in CONFIG.get("channels", [])):
             continue
@@ -288,7 +289,7 @@ def recover_file(st, sha):
             continue
         if source!="Direct asset" and pkg not in CONFIG["apps"]:
             continue
-        return dict(pkg=pkg, source=source, label=label, link=link, size=o["size"], at=int(time.time()))
+        return dict(pkg=pkg, source=source, label=label, link=link, size=o["size"], variant=variants.identity(o), at=int(time.time()))
     raise ValueError("release no longer available")
 
 
@@ -340,7 +341,7 @@ def stream_current(token, sha, out):
             return False
         row=st["items"].get(obj["pkg"])
         need(st["token"]==token and st.get("target",target_id())==target_id(),"stale")
-        need(row and row.get("behaviour")!="monitor" and permitted(row,obj["source"],obj["label"],sha,obj["link"]),"excluded")
+        need(row and variants.allowed(row,obj.get("variant","")) and row.get("behaviour")!="monitor" and permitted(row,obj["source"],obj["label"],sha,obj["link"]),"excluded")
         f=locate(sha)
         try:checkfile(f,sha,obj["size"])
         except ValueError:return False
@@ -359,7 +360,7 @@ def handle(command, out):
     ):
         if command == "profiles2":
             res = dict(
-                schema=2, smart=1, target=target_id(),
+                schema=2, smart=2, target=target_id(),
                 packages=packages,
                 token=read(POLICY).get("token", ""),
                 channels=channels.directory(),
@@ -385,6 +386,7 @@ def handle(command, out):
                 obj = recover_file(st, sha)
             need(
                 0 <= time.time() - obj["at"] < 14400
+                and variants.allowed(st["items"][obj["pkg"]],obj.get("variant",""))
                 and st["items"][obj["pkg"]].get("behaviour")!="monitor"
                 and permitted(st["items"][obj["pkg"]], obj["source"], obj["label"], sha, obj["link"]),
                 "unavailable",
@@ -855,7 +857,19 @@ def catalog(token, only="", background=False):
             if value["pkg"] != only:
                 answers.setdefault(key, value)
     for key,offer in answers.items():
-        offer["target"]=target_id()
+        state = rules.get(offer["pkg"], {})
+        if offer.get("sha"):
+            offer["variant"] = variants.identity(offer)
+            # A preference can change offline. Transmit the file assessment
+            # separately so the phone can immediately apply its latest rules.
+            if state.get("installedName"):
+                offer["eligibility"] = variants.classify(state, offer, TEST, preferences=False)
+                offer["decision"] = variants.classify(state, offer, TEST)
+            else:
+                offer.pop("eligibility", None)
+                offer.pop("decision", None)
+        if not only or offer["pkg"]==only:
+            offer["target"]=target_id()
         offer["failures"]=jobs.get(key,{}).get("failures",0)
         offer["lastSuccess"]=jobs.get(key,{}).get("success",0)
     save(R / "results.json", answers)
@@ -873,11 +887,14 @@ def catalog(token, only="", background=False):
             continue
         if only and only != pkg:
             continue
+        if o["sha"] and not variants.allowed(row,o.get("variant","")):
+            continue
         out.append(o)
         if o["sha"] and row.get("behaviour")!="monitor":
             files[o["sha"]] = dict(
                 pkg=pkg,
                 size=o["size"],
+                variant=o.get("variant",""),
                 source=o["source"],
                 label=o["edition"],
                 link=o["link"],
