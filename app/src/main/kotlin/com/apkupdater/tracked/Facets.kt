@@ -61,6 +61,7 @@ fun appTags(a:AppInstalled,offers:List<Offer>,store:Tracked,updates:Set<String>)
             if(p in Policies.managed && offers.none{it.stage!="empty"})add("Unmatched")
             addAll(rules.map{it.mode}.filter{it!="inherit"})
         },
+        "Smart groups" to Policies.book.memberships(p).keys.ifEmpty{setOf("Unclassified")},
         "Groups" to grouped.ifEmpty{setOf("Ungrouped")},
         "Configured sources" to (config+if(config.any{it in feeds})listOf("server") else emptyList()).toSet(),
         "Available sources" to offers.filter{it.stage!="empty"}.map{it.provider}.toSet(),

@@ -76,6 +76,11 @@ internal fun LinkedSources(store:Tracked,selected:String,apps:List<Pair<String,S
         }
     }
     val valid=pkg.isNotEmpty() && (pkg==selected || apps.any{it.first==pkg})
+    if(valid && input.isBlank() && "HOOK" in Evidence.forApp(pkg) && editing==null) {
+        TextButton(onClick={input="https://github.com/Xposed-Modules-Repo/$pkg";status="Check the repository and signer before following."}){
+            Text("Try Xposed Modules Repository")
+        }
+    }
     OutlinedTextField(input,{input=it;files=emptyList();status="";tag="";filter="";limit=6},
         keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(
             keyboardType=androidx.compose.ui.text.input.KeyboardType.Uri,autoCorrectEnabled=false),
@@ -125,7 +130,7 @@ internal fun LinkedSources(store:Tracked,selected:String,apps:List<Pair<String,S
                 finally{loading=null}
             }
         }){Text("Choose a GitHub APK")}
-        else TextButton(onClick={loading?.cancel()}){Text("Cancel lookup")}
+        else CancelWork("Cancel lookup") { loading?.cancel() }
         if(valid && !canBrowse)Text(if(!Policies.active(pkg))"Resume tracking to look up release files." else "Enable GitHub APK links to browse assets.",style=MaterialTheme.typography.bodySmall)
     }
     if(files.isNotEmpty()){

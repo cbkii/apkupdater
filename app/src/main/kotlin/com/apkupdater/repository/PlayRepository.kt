@@ -225,6 +225,16 @@ class PlayRepository(
         val (unavailable, offered) = details.partition {
             it.versionCode <= 0L || it.restriction != Restriction.AVAILABLE
         }
+        val prices=offered.filter{Policies.allows(it.packageName,"Play")}.associate { app->
+            app.packageName to buildSet {
+                if(!app.isFree && app.price.any{it.isDigit() && it!='0'})add("PAID")
+                if(app.inAppPurchases.any{it.isDigit() && it!='0'}){
+                    add("IAP")
+                    if(Regex("(?i)(subscription|per (month|year|week)|/(month|year|week)\\b)").containsMatchIn(app.inAppPurchases))add("SUB")
+                }
+            }
+        }
+        com.apkupdater.tracked.Evidence.catalogue("Play",valid.associate{it.packageName to it.lastUpdateTime},prices)
         val named = unavailable.map { it.packageName }.filter { it.isNotBlank() && Policies.allows(it,"Play") }
         if (named.isNotEmpty()) {
             Log.w(TAG, "No version offered for: ${named.joinToString()}")

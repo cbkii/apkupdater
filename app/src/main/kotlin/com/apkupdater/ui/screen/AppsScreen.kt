@@ -91,7 +91,10 @@ fun AppsScreen(
         SourceSheet(detail,find=app?.let{{detail="";onFindUpdates(it)}}){detail=""}
     }
     val sections=remember(apps,index,filter.group){
-        apps.groupBy{a->if(filter.group.isEmpty())"" else index.getValue(a.packageName)[filter.group].orEmpty()
+        if(filter.group in setOf("Smart groups","Groups"))apps.flatMap { app->
+            index.getValue(app.packageName).getValue(filter.group).map{it to app}
+        }.groupBy({it.first},{it.second}).toSortedMap()
+        else apps.groupBy{a->if(filter.group.isEmpty())"" else index.getValue(a.packageName)[filter.group].orEmpty()
             .map{tagName(it)}.sorted().joinToString(" · ").ifEmpty{"None"}}
     }
     val visible=remember(apps){apps.mapTo(linkedSetOf()){it.packageName}}
@@ -162,7 +165,7 @@ fun AppsScreen(
                                     }){Text(if(selected.containsAll(ids))"Deselect" else "Select group")}
                                 }
                             }
-                            if(title !in collapsed)items(group,key={it.packageName}){app->
+                            if(title !in collapsed)items(group,key={"${title.length}:$title:${it.packageName}"}){app->
                             TvInstalledItem(app,onIgnore={Policies.track(setOf(it),app.ignored)},
                                 onOpenInfo={context.openAppInfo(it)},onFindUpdates=onFindUpdates,
                                 selected=if(selecting)app.packageName in selected else null,onSelect={toggle(app.packageName)},onManage={detail=app.packageName})

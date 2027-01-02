@@ -1,4 +1,4 @@
-import base64, contextlib, datetime, hashlib, io, json, re, shutil, time, zipfile, tempfile
+import subprocess as sp, base64, contextlib, datetime, hashlib, io, json, re, shutil, time, zipfile, tempfile
 from pathlib import Path
 from common import *
 import assets, metadata, routes, variants
@@ -307,14 +307,25 @@ def mirror_file(item, job, link, start, pkg, budget=None):
     job["routes"] = errors
     ordered = routes.mirrors(links)
     if not ordered: return "", "Mirrors cooling down · retry later or import"
-    for mirror in ordered[:3]:
+    revision=digest([link,item["edited"],links])
+    previous=set(job.get("mirrorTried",[])) if job.get("mirrorRevision")==revision else set()
+    pending=[u for u in ordered if digest(u) not in previous]
+    if not pending:
+        previous.clear()
+        pending=ordered
+    job["mirrorRevision"]=revision
+    for mirror in pending[:3]:
         host = mirror.split("/")[2]
         try:
             elapsed = time.monotonic()-start
             if budget is not None:
-                if budget["browser"]<=0:
-                    return "", "Browser queued · refresh this app"
+                if budget["browser"]<=0 or elapsed>245:
+                    job.setdefault("queuedAt",int(time.time()))
+                    return "", "Browser queued · resumes on next check"
                 budget["browser"]-=1
+            job.pop("queuedAt",None)
+            previous.add(digest(mirror))
+            job["mirrorTried"]=sorted(previous)
             result = acquisition.browser(dict(slug="release", mirror=mirror), 0, elapsed)
             if re.fullmatch("[0-9a-f]{64}", result):
                 if expected and result != expected:
@@ -325,6 +336,7 @@ def mirror_file(item, job, link, start, pkg, budget=None):
                     result = "incompatible variant"
                 else:
                     routes.record(mirror,"tg",host,"verified")
+                    job["mirrorTried"]=[]
                     job["mirror"] = mirror
                     return result, ""
         except Exception as exc:
@@ -585,6 +597,26 @@ def identify(offer, state, profile, ledger):
         offer["predecessor"] = old
 
 
+def work_order(tasks, jobs, now):
+    # Preserve each app's provider order. Across apps, rotate outstanding
+    # listings ahead of fresh work. Never promote a fallback before its site.
+    def fallback(t):
+        return t[5]=="telegram" and bool(t[6].get("fallbackFor"))
+    def key(t):
+        j=jobs.get(t[1],{})
+        return (j.get("next",0)>now, t[0], t[5]=="rock",
+                j.get("browserAt",0) if t[5]=="rock" else 0, j.get("at",0))
+    for late in (False, True):
+        batch=[t for t in tasks if fallback(t)==late]
+        age={}
+        for task in batch:
+            j=jobs.get(task[1],{})
+            if task[5] in ("rock","telegram") and j.get("next",0)<=now:
+                queued=j.get("queuedAt") or (j.get("at") if "Browser queued" in j.get("error","") else 0)
+                if queued:age[task[2]]=queued
+        yield from sorted(batch,key=lambda t:(age.get(t[2],now+1),key(t)))
+
+
 def catalog(token, only="", background=False, request=None):
     st = read(POLICY)
     need(st.get("target",target_id()) == target_id(), "sync target")
@@ -604,8 +636,13 @@ def catalog(token, only="", background=False, request=None):
     old = {k:v for k,v in read(R / "results.json").items() if v.get("target",target_id())==target_id()}
     answers = {}
 
+    # A legitimate mirror wait can exceed the entire lightweight listing
+    # budget. Charge it against the fixed overall deadline instead, without
+    # increasing the attempt cap or leaving a worker running after the request.
+    browser_seconds=0
     def remaining():
-        return (65 if only else 80) - (time.monotonic() - start)
+        elapsed=time.monotonic()-start
+        return min(245-elapsed,(65 if only else 80)+browser_seconds-elapsed)
 
     for pkg, row in rules.items():
         if only and only != pkg:
@@ -672,19 +709,7 @@ def catalog(token, only="", background=False, request=None):
                 and "Browser queued" not in primary.get("issue", ""))
 
     scanned = {}
-    for _, key, pkg, src, label, kind, arg, link in sorted(
-        tasks,
-        key=lambda t: (
-            fallback(t[5], t[6]),
-            jobs.get(t[1], {}).get("next", 0) > time.time(),
-            t[0],
-            # Do inexpensive discovery first within the same priority tier.
-            # Never reorder a user's providers or run fallback channels first.
-            t[5]=="rock",
-            jobs.get(t[1], {}).get("browserAt", 0) if t[5]=="rock" else 0,
-            jobs.get(t[1], {}).get("at", 0),
-        ),
-    ):
+    for _, key, pkg, src, label, kind, arg, link in work_order(tasks,jobs,time.time()):
         p = CONFIG["apps"].get(pkg, {})
         row = rules[pkg]
         if fallback(kind, arg):
@@ -741,6 +766,9 @@ def catalog(token, only="", background=False, request=None):
                 except (ValueError,OSError,zipfile.BadZipFile):
                     pass
             if retry or remaining() < 6:
+                if kind=="rock" and not retry and not monitor:
+                    job.setdefault("queuedAt",int(time.time()))
+                    jobs[key]=job
                 stats["deferred"]+=1
                 if kind=="telegram" and not monitor and not job.get("error"):
                     try:
@@ -753,10 +781,30 @@ def catalog(token, only="", background=False, request=None):
                 issue = (
                     (job.get("error") or "Check deferred · refresh this app")
                     if retry
-                    else "Time budget · refresh this app"
+                    else "Time budget · resumes on next check"
                 )
+                # Preserve the exact advertised release during backoff. It is
+                # evidence for manual import, never proof of an available APK.
+                known=job.get("link",link)
+                title=""
+                stamp=""
+                if kind=="rock" and not monitor:
+                    if prior and not prior.get("sha") and prior.get("link")==known:
+                        title=prior.get("version","")
+                        stamp=prior.get("date","")
+                    if only and retry and not title and "verification on" in issue:
+                        # Old clients discarded the version. Recover from the
+                        # lightweight listing only, with no repeat mirror visit.
+                        try:
+                            entry=acquisition.listing(p)
+                            if (entry["link"]==known and entry["packageListed"] and
+                                    entry.get("revision")==job.get("routeRevision")):
+                                title=entry["version"]
+                                stamp=""
+                        except (OSError,ValueError,KeyError,sp.SubprocessError):
+                            pass
                 answers[key] = dict(
-                    put(row, src, label, job.get("link", link), "", "pending", issue=issue), pkg=pkg
+                    put(row,src,label,known,title,"pending",stamp=stamp,issue=issue),pkg=pkg
                 )
                 continue
         now = int(time.time())
@@ -801,9 +849,11 @@ def catalog(token, only="", background=False, request=None):
                 if monitor:
                     answers[key]=dict(put(row,src,label,link,version,"monitor"),pkg=pkg)
                     job.update(next=0,error="")
+                    job.pop("queuedAt",None)
                     continue
-                if item["issue"] == "Different edition":
-                    issue = "Different edition · verify variant"
+                if item["issue"] in ("Different edition","Different package") or item.get("packageListed") is False:
+                    issue = item["issue"]+" · check package mapping"
+                    job.pop("queuedAt",None)
                 elif (
                     job.get("version") == version
                     and job.get("sha")
@@ -814,24 +864,52 @@ def catalog(token, only="", background=False, request=None):
                 ):
                     sha = job["sha"]
                 elif not budget["browser"] or remaining() < 30 and not only:
-                    issue = "Browser queued · refresh this app"
+                    issue = "Browser queued · resumes on next check"
+                    job.setdefault("queuedAt",now)
 
                 else:
                     stage = "browser"
                     index = job.get("index", int(p.get("mirror", 0)))
                     failures = []
-                    for offset,current in enumerate(routes.slots(index)):
+                    # A slot score aggregated across unrelated sites cannot
+                    # overrule failures for this exact release and route.
+                    same = job.get("routeRevision")==item.get("revision") and bool(item.get("revision"))
+                    seen = job.get("tried",[]) if same else []
+                    count = job.get("routeCount",5) if same else 5
+                    order=routes.slots(index,seen,count)
+                    if len(set(seen).intersection(range(count)))==count:
+                        seen=[]
+                    deferred=False
+                    ref=link+"#"+version
+                    while order:
+                        current=order[0]
                         elapsed = time.monotonic() - start
-                        if elapsed > 245 or (not only and offset and remaining() < 25):
+                        if (elapsed>245 or (not only and remaining()<25) or not budget["browser"]
+                                or routes.needs_full_window(ref,order,285-elapsed)):
+                            deferred=True
                             break
-                        if current>=item.get("routeCount",5): continue
                         item.pop("routeHost",None)
-                        if not budget["browser"]:
-                            break
+                        item.pop("selectedIndex",None)
+                        item["slotOrder"]=order
                         budget["browser"]-=1
+                        job.pop("queuedAt",None)
                         job["browserAt"]=int(time.time())
-                        result = acquisition.browser(item, current, elapsed)
-                        ref = link+"#"+version
+                        job["routeRevision"]=item.get("revision","")
+                        job["tried"]=(list(dict.fromkeys(seen+[current])) if current not in seen else [current])
+                        job["index"]=(current+1)%5
+                        save(R/"jobs.json",jobs)
+                        started=time.monotonic()
+                        try:
+                            result = acquisition.browser(item, current, elapsed)
+                        finally:
+                            browser_seconds+=time.monotonic()-started
+                        if item.get("routeCount"):
+                            count=job["routeCount"]=min(5,item["routeCount"])
+                        current=item.get("selectedIndex",current)
+                        seen=job["tried"]=[i for i in seen+[current] if i<count]
+                        order=[i for i in order if i<count and i not in seen]
+                        if item.get("routeCount"):
+                            order.extend(i for i in range(count) if i not in seen and i not in order)
                         slot = f"rock:{current}"
                         host = item.get("routeHost","")
                         if re.fullmatch("[0-9a-f]{64}", result):
@@ -842,21 +920,31 @@ def catalog(token, only="", background=False, request=None):
                                 else:
                                     routes.record(ref,slot,host,"verified")
                                     sha = result
-                                    job.update(index=current,listing=item.get("revision"),profile=digest(p),fileAt=now)
+                                    job.update(index=current,tried=[],listing=item.get("revision"),profile=digest(p),fileAt=now)
                                     break
                             except (ValueError,zipfile.BadZipFile):
                                 result="invalid APK"
-                        if result=="mirror absent": continue
+                        if result=="mirror absent":
+                            failures.append("Mirror list changed")
+                            continue
                         if host or item.get("routeCount"):
                             routes.record(ref,slot,host,routes.reason(result))
                         failures.append(f"{current + 1} · {result[:76]}")
                         job["index"] = (current + 1) % 5
                         if not result.startswith(("owner verification on ", "rate limit", "ad-block prompt", "package mismatch", "invalid APK", "incompatible variant", "unapproved redirect", "missing file on ",
-                                                 "no supported download on ", "ZincDrive", "Mirror or control")):
+                                                 "no supported download on ", "ZincDrive", "Mirror or control", "Browser time limit", "Browser transfer interrupted", "public download wait")):
                             break
                     job["routes"] = failures
                     if not sha:
-                        issue = " / ".join(failures)[:160] + " · retry or import from Source"
+                        count=item.get("routeCount",count)
+                        if deferred:
+                            job.setdefault("queuedAt",int(time.time()))
+                            issue="Browser queued · resumes with a fresh time budget"
+                        elif failures:
+                            issue=" / ".join(failures)[:160]+" · open source or retry"
+                        else:
+                            job.setdefault("queuedAt",int(time.time()))
+                            issue="Browser queued · resumes on next check"
             elif kind == "telegram":
                 stage = "publisher"
                 ident = arg["id"]
@@ -925,7 +1013,11 @@ def catalog(token, only="", background=False, request=None):
                     sha = channels.document(arg, pkg, p, item)
                 elif item["links"]:
                     stage = "mirror"
-                    sha, issue = mirror_file(item, job, link, start, pkg, budget)
+                    started=time.monotonic()
+                    try:
+                        sha, issue = mirror_file(item, job, link, start, pkg, budget)
+                    finally:
+                        browser_seconds+=time.monotonic()-started
                     if sha and job.get("mirror"):
                         item = dict(item, location=job["mirror"])
                 else:
@@ -940,6 +1032,7 @@ def catalog(token, only="", background=False, request=None):
                 result = proof(pkg, row, src, label, link, sha, stamp, p, ledger)
                 answers[key] = dict(result, pkg=pkg)
                 job["failures"]=0
+                job.pop("queuedAt",None)
                 job.update(success=now, next=0, error="", link=link, sha=sha, version=version,assessment=assessment)
                 if kind=="telegram":
                     job["termsHash"]=digest(p.get("terms"))
@@ -949,7 +1042,8 @@ def catalog(token, only="", background=False, request=None):
         except Exception as exc:
             if isinstance(exc, zipfile.BadZipFile):
                 issue = "Archive layout ambiguous · static payload review unavailable"
-            job["failures"]=job.get("failures",0)+1
+            if "Browser queued" not in issue:
+                job["failures"]=job.get("failures",0)+1
             reason = issue or (
                 str(exc)
                 if str(exc)
@@ -1089,7 +1183,7 @@ def catalog(token, only="", background=False, request=None):
             if info["pkg"] != only:
                 files.setdefault(sha, info)
     if deferred:
-        errors.add(f"{deferred} source checks deferred by time limit. Refresh an app to check it separately.")
+        errors.add(f"{deferred} source checks deferred by time limit. Pending work resumes on the next check.")
     stats.update(browser=cfg["browserAttempts"]-budget["browser"],channels=len(scanned),rows=len(out))
     if not only:
         import listings

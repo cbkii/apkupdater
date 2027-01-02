@@ -7,5 +7,6 @@ data class FdroidPackage(
     val minSdkVersion: Int = 0,
     val nativecode: List<String> = emptyList(),
     val hash: String = "",
+    val signer:String? = null,
     val hashType: String = ""
 )

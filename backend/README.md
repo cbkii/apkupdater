@@ -1,4 +1,4 @@
-# APKUpdater service 3.1.10
+# APKUpdater service 3.1.13
 
 The Debian companion is optional. A restricted SSH command starts a process for each request. There is no daemon, new listener, cron job, inbound HTTP, password exchange or shared Telegram login. One service account serves one policy owner. The package contains no profiles, signing material, downloads or channel IDs. The architecture-independent package targets Debian 13 with Python 3.11 or later and native Android build tools.
 
@@ -7,7 +7,7 @@ The Debian companion is optional. A restricted SSH command starts a process for 
 Check the release hashes first. On the Debian host run
 
 ```sh
-sudo apt install ./apkupdater-service_3.1.10_all.deb
+sudo apt install ./apkupdater-service_3.1.13_all.deb
 apkupdater-service init
 apkupdater-service doctor
 ```
@@ -150,3 +150,9 @@ Public validators require a fresh server response before reuse. A damaged valida
 Protocol 2 advertises an optional recovery capability. Earlier clients keep using catalog2 or catalog3. A catalog4 request carries a random per-check identifier. If the response stream breaks, recover4 can read only that finished result, for up to five minutes. It rechecks the current policy token, target, source configuration, result binding and cached file metadata. It cannot start provider jobs, issue fresh download grants or extend their lifetime. A superseding check or changed state can invalidate recovery sooner. Files are still verified when served.
 
 The connection screen can show aggregate browser attempts, channel checks, reuse, reassessment, deferred work, elapsed time and server limits. Counts refer to source checks and may include several per app. Limits stay host-controlled. Configure them in the private server configuration. No new service or scheduled task is required.
+
+### Public mirror progression in 3.1.13
+
+Listings are checked before opening Chromium. Only a unique application mapping qualifies. Unchanged verified files can satisfy a check. An outstanding listing keeps its place across ordinary checks, including a restart. Browser waits share the overall time limit but no longer exhaust the separate inexpensive metadata allowance. The configured browser-attempt limit still applies. No new timer or daemon is required.
+
+The worker selects among the compatible controls actually offered. An untried mirror of this revision wins over a failed one regardless of historical success on other sites. Channel links retain per-post progress. A versioned APK name in a download disposition can contain an edition such as Premium. Paid routes, Play links and account challenges remain excluded. An owner-verification message means use the publisher page and associate the file after completing any required manual steps. A deferred check waits for a later authorised check.

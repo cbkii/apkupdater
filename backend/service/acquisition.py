@@ -113,6 +113,8 @@ def browser(item, index, elapsed=0):
         parts = line.split()
         if len(parts)==2 and parts[0]=="routes" and parts[1].isdigit():
             item["routeCount"] = int(parts[1])
+        if len(parts)==2 and parts[0]=="selected" and parts[1].isdigit():
+            item["selectedIndex"] = int(parts[1])
         if parts[:1] in (["visit"],["stage"]) and len(parts)>=2 and not item.get("routeHost") and "rockmods.net" not in parts[1]:
             item["routeHost"] = parts[1]
     if result.returncode:

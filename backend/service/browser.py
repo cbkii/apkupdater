@@ -74,7 +74,7 @@ def block(page):
     return ""
 
 
-def free_control(node):
+def free_control(node, page=None):
     # Check the destination as well as the visible label. An app called
     # "Premium" does not disqualify every free control on the page.
     label, destination, declared, group = node.evaluate("""e => {
@@ -88,7 +88,7 @@ def free_control(node):
                 e.getAttribute('aria-disabled'), group];
     }""")
     return (declared != "true" and not restricted(label) and not restricted(group)
-            and (not destination or permitted(url.urljoin(node.page.url, destination))))
+            and (not destination or permitted(url.urljoin((page or node.page).url, destination))))
 
 
 def pending_control(node):
@@ -137,6 +137,10 @@ def variant(page, item, idx, deadline):
                 return None, "multiple compatible variants"
             links = choices[0]
             print("routes",len(links),flush=True)
+            if item.get("slotOrder"):
+                idx = next((s for s in item["slotOrder"] if 0 <= s < len(links)), -1)
+                if idx>=0:
+                    print("selected",idx,flush=True)
             if not 0 <= idx < len(links):
                 return None,"mirror absent"
             return links[idx],""
@@ -264,53 +268,57 @@ def run(k, item, idx=0):
             if not active:
                 return "unapproved redirect • open publisher page"
             p = active[-1]
-            body = p.locator("body").inner_text(timeout=5000)[:15000]
-            host = url.urlsplit(p.url).hostname
-            if not i or last_host != host:
-                print("visit",host,flush=True)
-                last_host = host
-            if re.search(r"(?i)page not found|file (?:was |has been )?(?:removed|deleted|not found)",body):
-                return "missing file on " + host
-            if p.locator('iframe[src*="captcha"],iframe[src*="challenge"],input[type=password],.cf-turnstile').count():
-                return "owner verification on " + host
-            reason = obstacle(body)
-            if reason:
-                return reason + " on " + host
-            if countdown(body):
-                continue
-            choices = []
-            pending = False
-            for n in (
-                p.locator("a:visible,button:visible,input[type=submit]:visible")
-                .filter(has_text=re.compile("download|generate|free|link", re.I))
-                .all()[:60]
-                if "zdrive.to" in p.url
-                else p.locator("a,button,input[type=submit]").all()[:100]
-            ):
-                if not n.is_visible() or not n.is_enabled():
+            try:
+                body = p.locator("body").inner_text(timeout=5000)[:15000]
+                host = url.urlsplit(p.url).hostname
+                if not i or last_host != host:
+                    print("visit",host,flush=True)
+                    last_host = host
+                if re.search(r"(?i)page not found|file (?:was |has been )?(?:removed|deleted|not found)",body):
+                    return "missing file on " + host
+                if p.locator('iframe[src*="captcha"],iframe[src*="challenge"],input[type=password],.cf-turnstile').count():
+                    return "owner verification on " + host
+                reason = obstacle(body)
+                if reason:
+                    return reason + " on " + host
+                if countdown(body):
                     continue
-                label = " ".join((n.get_attribute("value") or n.inner_text()).split())
-                if (
-                    re.fullmatch(
-                        r"(?:start download process|start download|free download|download(?: now| file| apk)?|generate (?:download )?link|create download link(?:\s+(?:size|file size):?\s*[\d.]+\s*[mgk]b)?|click here to download|download via browser|direct download|download to device)(?:\s*\(?[\d.]+\s*[MG]B\)?)?",
-                        label,
-                        re.I,
-                    )
-                    and (p.url, label) not in acted
-                    and free_control(n)
-                ):
-                    if pending_control(n):
-                        pending = True
-                        continue
-                    choices.append((n, label))
+                choices = []
+                pending = False
+                # A countdown can remove or reorder nodes between two Playwright
+                # calls. Resolve a single visible element, never a shifting nth index.
+                for n in p.query_selector_all("a:visible,button:visible,input[type=submit]:visible")[:120]:
+                    label = n.evaluate("""e => e.isConnected && !e.disabled ?
+                        (e.value || e.innerText || '') : ''""")
+                    label = " ".join(label.split())
+                    if (
+                        re.fullmatch(
+                            r"(?:start download process|start download|free download|download(?: now| file| apk)?|generate (?:download )?link|create download link(?:\s+(?:size|file size):?\s*[\d.]+\s*[mgk]b)?|click here to download|download via browser|direct download|download to device)(?:\s*\(?[\d.]+\s*[MG]B\)?)?",
+                            label,
+                            re.I,
+                        )
+                        and (p.url, label) not in acted
+                        and free_control(n,p)
+                    ):
+                        if pending_control(n):
+                            pending = True
+                            continue
+                        choices.append((n, label))
+            except Error as exc:
+                if p.is_closed() or any(t in str(exc).lower() for t in (
+                        "context was destroyed","not attached","frame was detached","cannot find context")):
+                    continue
+                raise
             explicit = [x for x in choices if x[1].lower().startswith("free download")]
             if explicit:
                 choices = explicit
             if len(choices) == 1 and len(acted) < 4:
                 n, label = choices[0]
                 print("stage", url.urlsplit(p.url).hostname, len(acted) + 1, flush=True)
+                if not n.is_visible() or not n.is_enabled() or pending_control(n) or not free_control(n,p):
+                    continue
                 acted.add((p.url, label))
-                n.click(timeout=min(20000,max(1000,(deadline-time.monotonic())*1000)))
+                n.click(timeout=min(14000,max(1000,(deadline-time.monotonic())*1000)))
             elif len(choices) > 1:
                 return "multiple download targets"
             if (

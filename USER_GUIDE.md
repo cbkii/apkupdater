@@ -1,10 +1,18 @@
-# APKUpdater · Preview 14
+# APKUpdater · Preview 15
 
-Install the signed **APKUpdater-Tracked-preview14.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
+Install the signed **APKUpdater-Tracked-preview15.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
+
+## Smart groups
+
+Go to **Apps → Filters → Smart groups** to filter, or **Group by → Smart groups** for collapsible sections. An app can appear in several sections. Select all counts distinct filtered apps. Review bulk changes before saving. No match means Unclassified. Tap a row and open **Smart groups** to see why it matched. Choose Include or Exclude for a persistent correction, or Automatic to follow the evidence again.
+
+In **Settings → Backup and tools → Source policies**, expand **Smart groups**. Edit a group, choose any combination of signals, inspect members, change its default order and switches or move it first. Matching uses any chosen signal. The first matching order leads when there is no explicit order. App, manual group and custom global priorities take precedence. Disabled defaults combine across groups. An explicit app override can change a group default within the existing global and source restrictions. A switch here never turns on a global provider. Policy export includes rules and corrections. Keep exports private. Undo restores the previous policy.
+
+For detected Xposed modules, **Add source** can fill in the conventional repository URL. Verify the project and signer before following it. A module descriptor inside an installed APK indicates a possible companion. Flashable ZIPs are outside the APK install flow. Store installer records do not prove origin. Catalogue evidence reuses ordinary permitted checks and expires after 30 days or an app change. A purchase price or priced in-app products describe monetisation, not the installed edition. No extra Play lookups run for classification.
 
 ## Everyday use
 
-**Home → Check → Updates → Update All** prepares eligible apps. The number counts apps once, even when multiple providers have releases. For one app use **Update**. **Compare** shows edition details, including lower versions and manual alternatives. Open the card menu to skip a release. **Arrange home tiles** changes layout only. A long-running check shows elapsed time and **Stop check**. You can switch tabs while it runs.
+**Home → Check → Updates → Update All** prepares eligible apps. The number counts apps once, even when multiple providers have releases. For one app use **Update**. **Compare** shows edition details, including lower versions and manual alternatives. Open the card menu to skip a release. **Arrange home tiles** changes layout only. A long-running check shows elapsed time and a square stop icon. You can switch tabs while it runs.
 
 The paired server can return a completed response once more after an interrupted transfer. This reads the original result without repeating the acquisition. If unavailable, check **Settings → Sources → Connection and diagnostics → Test connection**. Expand **Connection and source issues** for limits and the last job. A deferred check means that a source still needs checking. Open the relevant app and use **Refresh releases**.
 

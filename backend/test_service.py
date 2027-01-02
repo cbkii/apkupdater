@@ -18,6 +18,28 @@ p.CONFIG["apps"] = {pkg: {"assets": [dict(edition="Test", asset=spec)], "terms":
 
 
 class Tests(unittest.TestCase):
+    def test_queued_rock_rotates_without_preempting_primary_or_moving_fallback(self):
+        tasks=[(0,"a","a","","","rock",{}, ""), (1,"b","b","","","rock",{},""),
+               (0,"c","b","","","telegram",{}, ""), (0,"d","b","","","telegram",dict(fallbackFor="RockMods"),"")]
+        jobs={"b":{"queuedAt":12}}
+        self.assertEqual([r[1] for r in p.work_order(tasks,jobs,14)],["c","b","a","d"])
+        jobs["b"]["next"]=40
+        self.assertEqual(list(p.work_order(tasks,jobs,14))[-2][1],"b")
+
+    def test_wait_budget_scoped_to_release(self):
+        ref="https://www.rockmods.net/apps/test#2.3"
+        p.routes.record(ref,"rock:0","zdrive.to","timeout")
+        self.assertTrue(p.routes.needs_full_window(ref,[3,0],130))
+        self.assertFalse(p.routes.needs_full_window(ref,[3,0],240))
+        self.assertFalse(p.routes.needs_full_window(ref+"1",[0],130))
+        self.assertFalse(p.routes.needs_full_window(ref,[1],130))
+
+    def test_retry_never_repeats_top_slot_while_other_routes_remain(self):
+        with patch.object(p.routes,"stats",return_value={"rock:2":{"n":20,"ok":20}}):
+            self.assertEqual(p.routes.slots(0,[2],3),[0,1])
+            self.assertEqual(p.routes.slots(3,[0,1,2],3)[0],2)
+            self.assertEqual(p.routes.slots(4,[],1),[0])
+
     def test_targeted_channel_does_not_destroy_other_cached_hits(self):
         name=dict(name="release1",id=32456)
         path=root/"feed-32456.json"
@@ -304,6 +326,23 @@ class Tests(unittest.TestCase):
             p.catalog(token)
             self.assertEqual(browser.call_count,3)
 
+    def test_listing_retained_during_challenge_backoff(self):
+        self.row.update(sources=["RockMods"])
+        listing=dict(link="https://www.rockmods.net/apps/test",version="6.110.2",issue="",packageListed=True,revision="current",routeCount=1)
+        with patch.dict(p.CONFIG,apps={pkg:dict(rock="test")}), patch.object(
+                acquisition,"listing",return_value=listing) as readListing, patch.object(
+                acquisition,"browser",return_value="owner verification on mirror") as browser:
+            token=self.sync()["token"]
+            p.catalog(token,pkg)
+            row=p.catalog(token)["offers"][0]
+            self.assertEqual((row["version"],row["stage"],row["sha"]),("6.110.2","pending",""))
+            readListing.assert_called_once()
+            old=read(root/"results.json")
+            next(iter(old.values()))["version"]=""
+            save(root/"results.json",old)
+            self.assertEqual(p.catalog(token,pkg)["offers"][0]["version"],"6.110.2")
+            browser.assert_called_once()
+
     def test_rock_fallback(self):
         channel = dict(id=12345,name="example1",source="RockMods",fallbackFor="RockMods")
         self.row.update(individual=True,sources=["tg:12345","RockMods"])
@@ -397,6 +436,18 @@ class Tests(unittest.TestCase):
             browser.assert_called_once()
 
 
+    def test_versioned_leaf_is_not_a_paid_tier(self):
+        from free_links import restricted
+        self.assertFalse(restricted("https://zdrive.to/d/Example_v1.25_Premium.apk"))
+        download = "https://s1.zincdrive.com/d/abc.apk?response-content-disposition=attachment%3B%20filename%3D%22Example_1.69.2_Premium.apk%22"
+        self.assertFalse(restricted(download))
+        self.assertTrue(restricted(download+"&access=vip"))
+        for text in ("https://zdrive.to/vip/Example_1.2_Premium.apk",
+                     "https://zdrive.to/free/Example_1.2_Premium_only.apk",
+                     "https://zdrive.to/d/Example_1.2_Premium.apk?tier=vip",
+                     "https://zdrive.to/d/Example_1.2_Premium.apk?redirect=play.google.com"):
+            self.assertTrue(restricted(text))
+
     def test_versioned_premium_post(self):
         from types import SimpleNamespace as Obj
         from free_links import message_links, release_fields
@@ -421,6 +472,17 @@ class Tests(unittest.TestCase):
             self.assertEqual(job["mirror"],links[1])
             self.assertEqual(fetch.call_count,2)
             self.assertIn("digest mismatch",job["routes"][0])
+
+    def test_channel_mirror_resumes_after_budget(self):
+        links=["https://uploadrar.com/example1","https://upfilesgo.com/example2"]
+        item=dict(edited=2,links=links,freeLinks=1)
+        job={}
+        with patch.object(p.routes,"mirrors",return_value=links), patch.object(acquisition,"browser",side_effect=["missing file","b"*64]) as fetch, patch.object(inspect_apk,"inspect",return_value={"meta":{"pkg":pkg}}):
+            first=p.mirror_file(item,job,"post",p.time.monotonic(),pkg,{"browser":1})
+            self.assertIn("Browser queued", first[1])
+            self.assertTrue(job.get("queuedAt"))
+            self.assertEqual(p.mirror_file(item,job,"post",p.time.monotonic(),pkg,{"browser":1})[0],"b"*64)
+            self.assertEqual(fetch.call_args.args[0]["mirror"],links[1])
 
     def test_recover_current_record_only(self):
         token=self.sync()["token"]

@@ -51,6 +51,8 @@ def main():
             and el.get_attribute("id") == "free"
             and time.monotonic() - start > 1
         )
+        el,err=b.variant(p,{"slotOrder":[3,2,1,0]},3,time.monotonic()+8)
+        assert not err and el.get_attribute("id")=="free"
         print("Delayed free control accepted. VIP and Play excluded.")
         p.set_content("""<a class="disabled" href="#">Free download universal</a>
             <script>setTimeout(() => {

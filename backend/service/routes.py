@@ -18,9 +18,24 @@ def data():
     return {k:v for k,v in read(FILE).items() if 0 <= now-v["at"] < TTL}
 
 
+def route_key(ref,slot):
+    return hashlib.sha256((ref+"|"+slot).encode()).hexdigest()
+
+
+def needs_full_window(ref, order, seconds):
+    # Observed free countdowns on this route take about 130 seconds before
+    # any bytes arrive. Leave transfer time. An unseen site gets a normal try.
+    if seconds>=180:
+        return False
+    table=data()
+    known=[table.get(route_key(ref,"rock:"+str(i)),{}).get("host") for i in order]
+    slow={"zdrive.to","zincdrive.com"}
+    return bool(known and (known[0] in slow or any(known) and all(h in slow for h in known if h)))
+
+
 def record(ref, slot, host, result):
     # Sample a release + route once. Retrying one URL never inflates confidence.
-    key = hashlib.sha256((ref+"|"+slot).encode()).hexdigest()
+    key = route_key(ref,slot)
     with (R/"mirror-stats.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         entries = data()
@@ -66,11 +81,14 @@ def mirrors(links):
                   key=lambda u: -score(table,host(u)))
 
 
-def slots(start):
+def slots(start, tried=(), count=5):
     table = stats()
     # RockMods hides the destination behind numbered controls. Never assume
     # the same slot on another page necessarily redirects to the same site.
-    return sorted([(start+i)%5 for i in range(5)], key=lambda i:-score(table,f"rock:{i}"))
+    count=max(1,min(5,count))
+    remaining=[(start+i)%count for i in range(count)]
+    pending=[i for i in remaining if i not in tried]
+    return sorted(pending or remaining,key=lambda i:-score(table,f"rock:{i}"))
 
 
 def reason(result):

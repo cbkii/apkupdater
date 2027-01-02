@@ -23,7 +23,8 @@ data class Rule(
 )
 data class Group(val packages:Set<String> = emptySet(), val rule:Rule=Rule())
 data class Book(val schema:Int=2, val groups:Map<String,Group> = emptyMap(),
-    val apps:Map<String,Rule> = emptyMap(),val order:List<String> = feeds, val disabled:Set<String> = emptySet(),val individual:Boolean=false, val behaviour:String="Update All") {
+    val apps:Map<String,Rule> = emptyMap(),val order:List<String> = feeds, val disabled:Set<String> = emptySet(),val individual:Boolean=false, val behaviour:String="Update All",
+    val smart:Map<String,SmartRule> = initialSmart()) {
     fun behaviourFor(pkg:String)=rules(pkg).lastOrNull{it.behaviour!=inherited}?.behaviour ?: behaviour
     fun installerFor(pkg:String)=rules(pkg).lastOrNull{it.installer!=inherited}?.installer
     fun withSettings(pkgs:Set<String>,change:(Rule)->Rule):Book =
@@ -39,10 +40,18 @@ data class Book(val schema:Int=2, val groups:Map<String,Group> = emptyMap(),
             groups=groups.mapValues{it.value.copy(rule=it.value.rule.convert())},apps=apps.mapValues{it.value.convert()})
     }
     fun rules(pkg:String)=groups.values.filter {pkg in it.packages}.map {it.rule}+listOfNotNull(apps[pkg])
-    fun priority(pkg:String)=((listOfNotNull(rules(pkg).lastOrNull{it.preferredSource.isNotBlank()}?.preferredSource)+rules(pkg).asReversed().flatMap {Channels.expand(it.order)}+Channels.expand(order)+providers).distinct()).filter{it in providers}
+    fun priority(pkg:String):List<String> {
+        val chain=rules(pkg)
+        val manual=chain.asReversed().flatMap { Channels.expand(it.order) }
+        val global=Channels.expand(order)
+        val defaults=if(global==feeds && manual.isEmpty())memberships(pkg).values.flatMap{Channels.expand(it.order)} else emptyList()
+        val all=providers
+        return (listOfNotNull(chain.lastOrNull{it.preferredSource.isNotBlank()}?.preferredSource)+manual+defaults+global+all).distinct().filter{it in all}
+    }
     fun sources(pkg:String,tracked:Boolean=false):List<String> {
         val chain=rules(pkg)
         val priority=priority(pkg)
+        val off=memberships(pkg).values.flatMap { Channels.expand(it.off) }.toSet()
         return priority.filter { s ->
             if(chain.any{it.onlySource.isNotBlank() && it.onlySource!=s})return@filter false
             val family=Channels.names[s]?.family
@@ -51,7 +60,7 @@ data class Book(val schema:Int=2, val groups:Map<String,Group> = emptyMap(),
             val own=apps[pkg]
             if(own!=null && s in own.sourceOverrides && s !in own.deny)
                 return@filter chain.all { it.exclusive.isBlank() || Channels.choice(it.exclusive).substringBefore("|")==s }
-            (!tracked || s in feeds || chain.any {it.mode=="standard" || it.mode=="selected" && s in it.allow}) &&
+            s !in off && (!tracked || s in feeds || chain.any {it.mode=="standard" || it.mode=="selected" && s in it.allow}) &&
             chain.all { r ->
                 s !in r.deny && (family=="RockMods" || family !in r.deny) && (r.exclusive.isEmpty() || r.exclusive.substringBefore("|") in listOf(s,family)) && when(r.mode) {
                     "inherit" -> true
@@ -67,9 +76,14 @@ data class Book(val schema:Int=2, val groups:Map<String,Group> = emptyMap(),
     }
     fun merge(incoming:Book,replaceConflicts:Boolean):Book {
         val (first,last)=if(replaceConflicts) this to incoming else incoming to this
-        return last.copy(groups=first.groups+last.groups,apps=first.apps+last.apps,order=last.order,disabled=first.disabled+last.disabled)
+        return last.copy(smart=first.smart+last.smart,groups=first.groups+last.groups,apps=first.apps+last.apps,order=last.order,disabled=first.disabled+last.disabled)
     }
     fun validate():Book {
+        require(smart.size<=64)
+        smart.forEach { (name,rule)->
+            require(name.isNotBlank() && name.length<=64 && name.none(Char::isISOControl) && name!="Unclassified")
+            rule.validate()
+        }
         require(behaviour in behaviours)
         require(schema==2 && groups.size<=200 && apps.size<=5000 && (order+disabled).all(Channels::valid))
         groups.forEach { (k,g) ->
@@ -132,6 +146,11 @@ object Policies {
     @Volatile private var switches:Set<String> = providers.toSet()
     private var onEdit:()->Unit = {}
     @Volatile private var inventoryVersions:Map<String,com.apkupdater.data.ui.AppInstalled> = emptyMap()
+    // A repository already supplied its public index. Compare locally only,
+    // without adding ignored packages to update checks or upload lists.
+    internal fun catalogueInventory(source:String)=inventoryVersions.filterKeys {
+        source in configured(it)
+    }
     fun inventory(pkgs:Set<String>){installed=pkgs}
     fun versions(apps:List<com.apkupdater.data.ui.AppInstalled>){
         val previous=inventoryVersions
@@ -193,7 +212,10 @@ object Policies {
     }
     val epoch=kotlinx.coroutines.flow.MutableStateFlow(0L)
     fun changed(){epoch.value++}
-    fun init(c:Context)=load(c.getSharedPreferences("tracked",Context.MODE_PRIVATE))
+    fun init(c:Context){
+        load(c.getSharedPreferences("tracked",Context.MODE_PRIVATE))
+        Evidence.init(c)
+    }
     @Synchronized internal fun load(storage:android.content.SharedPreferences) {
         baselines.clear()
         inventoryVersions=emptyMap()

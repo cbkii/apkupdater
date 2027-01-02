@@ -73,7 +73,7 @@ import kotlinx.coroutines.*
         Text(feedback,color=MaterialTheme.colorScheme.primary)
         val imported=incoming
         if(imported!=null){
-            Text("Import preview · ${imported.apps.size} overrides")
+            Text("Import preview · ${imported.apps.size} overrides · ${imported.smart.size} smart groups")
             imported.groups.forEach { (key,g) ->
                 TextButton(onClick={include=if(key in include)include-key else include+key}) {
                     Text((if(key in include)"✓ " else "○ ")+key+" · ${g.packages.size} apps, ${g.packages.count {it !in installed}} absent · ${g.rule.mode}")
@@ -96,6 +96,9 @@ import kotlinx.coroutines.*
                 val old=Policies.previous()
                 if(old!=null)Button(onClick={save(old)}){Text("Restore previous ${old.groups.size} groups and ${old.apps.size} overrides")}
                 else Text("No prior edit")
+            }
+            Section("Smart groups · ${book.smart.size}"){
+                SmartEditor(book,installed,save)
             }
             TextButton(onClick={edit="global"}){Text("Global sources")}
             TextButton(onClick={edit="group"}){Text("+ Create group")}

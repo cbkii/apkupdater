@@ -115,7 +115,7 @@ internal fun PackDialog(book: Book, targets: Set<String>, dismiss: () -> Unit, s
                         if (changed.isNotEmpty()) {
                             val p = changed[diff.coerceIn(0,changed.lastIndex)]
                             if (changed.size > 1) Row(verticalAlignment=Alignment.CenterVertically) {
-                                TextButton(enabled=diff>0,onClick={diff--}) { Text("Back") }
+                                NavigateUp(diff>0) { diff-- }
                                 Text("${diff+1} / ${changed.size}")
                                 TextButton(enabled=diff<changed.lastIndex,onClick={diff++}) { Text("Next") }
                             }

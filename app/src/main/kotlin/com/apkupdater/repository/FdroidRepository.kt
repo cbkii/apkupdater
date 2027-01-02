@@ -41,7 +41,16 @@ class FdroidRepository(
 
     suspend fun updates(apps: List<AppInstalled>) = flow {
         val data = index()
-        val appNames = apps.map { it.packageName }
+        val appNames=apps.mapTo(hashSetOf()){it.packageName}
+        val byId=com.apkupdater.tracked.Policies.catalogueInventory(source.name)
+        val hits=data.apps.filter{it.packageName in byId}.associate{entry->
+            val key=byId.getValue(entry.packageName).signatureSha256
+            val foss=entry.license.orEmpty().matches(Regex("(?i)(Apache|MIT|GPL|AGPL|LGPL|MPL|EPL|BSD|ISC|Unlicense|CC0)(-.*)?"))
+            val signed=key.isNotBlank() && (entry.allowedAPKSigningKeys.any{it.equals(key,true)} ||
+                data.packages[entry.packageName].orEmpty().any{it.signer.equals(key,true)})
+            entry.packageName to if(foss && signed)setOf("OPEN","INDEX") else setOf("INDEX")
+        }
+        com.apkupdater.tracked.Evidence.catalogue(source.name,byId.mapValues{it.value.lastUpdateTime},hits)
         val updates = data.apps
             .asSequence()
             .filter { appNames.contains(it.packageName) }

@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
 @Composable fun FileSummary(r:Review){
     Text(r.offer.pkg,style=MaterialTheme.typography.titleMedium)
     Text(r.version.ifBlank{r.offer.version},style=MaterialTheme.typography.headlineSmall)
-    Note(r.offer.sourceTitle+" · "+r.offer.editionName)
+    Note(listOf(r.offer.sourceTitle,r.offer.editionName).distinctBy{it.lowercase()}.joinToString(" · "))
     Text(r.report,style=MaterialTheme.typography.titleSmall)
     val high=r.result.severity==Severity.HIGH
     Surface(color=if(high)MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,shape=MaterialTheme.shapes.medium){
@@ -144,7 +144,7 @@ private fun Offer.verdict(cert:String)=when{
             Surface(Modifier.fillMaxSize()){
                 Column(Modifier.safeDrawingPadding().padding(12.dp)){
                     Row(verticalAlignment=Alignment.CenterVertically){
-                        TextButton(onClick={comparing=false}){Text("Back")}
+                        NavigateUp { comparing=false }
                         Text("Compare editions",style=MaterialTheme.typography.titleLarge)
                     }
                     Column(Modifier.verticalScroll(rememberScrollState())){
@@ -213,7 +213,7 @@ private fun Offer.verdict(cert:String)=when{
                     }
                 }
                 installed?.let{otherReason(o,it,status)}?.takeIf{it!=o.issue}?.let{Note(it)}
-                Text(o.editionName,style=MaterialTheme.typography.titleSmall)
+                if(!o.editionName.equals(o.sourceTitle,true))Text(o.editionName,style=MaterialTheme.typography.titleSmall)
                 Text(listOf(o.channel?.original.orEmpty(),o.sourceTitle).filter{it.isNotBlank()}.distinct().joinToString(" via "),style=MaterialTheme.typography.bodyMedium)
                 Note(listOf(o.sizeText(),o.publication).filter{it.isNotBlank()}.joinToString(" · "))
                 val verdict=o.verdict(cert)
@@ -240,7 +240,6 @@ private fun Offer.verdict(cert:String)=when{
                     }
                 }
                 Section("Source & verification"){
-                    Text(o.sourceTitle)
                     Link("Original publisher",o.channel?.originalPost.orEmpty())
                     Link("Download location",o.channel?.location.orEmpty().ifBlank{o.origin})
                     Note("${o.stage} · ${o.verification}")

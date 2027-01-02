@@ -2,6 +2,7 @@ package com.apkupdater.data.fdroid
 
 data class FdroidApp(
     //val description: String = "",
+    val license: String? = null,
     val packageName: String = "",
     val name: String = "",
     val icon: String = "",

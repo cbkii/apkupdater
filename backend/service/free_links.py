@@ -21,6 +21,25 @@ def restricted(text):
         # Product labels/filenames may mention paid editions. Never strip a
         # service tier, path segment, host, query flag or purchase control.
         check = re.sub(r"(?i)\b(premium|vip)(?=[ _.-]+(?:edition|mod(?:ded)?|unlocked|apk\b|arm(?:64|7)|v?\d+\.\d+))", "", value)
+        # A generated mirror may embed an APK filename in the path or a
+        # filename query parameter. Match only the leaf of a versioned APK.
+        # A paid host, tier, route, button or sibling query flag still vetoes it.
+        check=re.sub(r"(?i)([?&]response-content-disposition=)([^&#\s]+)",
+                     lambda m:m.group(1)+unquote(m.group(2)),check)
+        def filename(m):
+            name=m.group(2)
+            if not re.search(r"\d+\.\d+",name) or re.search(
+                r"(?i)(?:premium|vip)[\W_]*(?:only|access|links?|server|downloads?|service|account|mirror|users?|members?|subscription)",name
+            ):
+                return m.group()
+            return m.group(1)+re.sub(r"(?i)(?<![a-z0-9])(?:premium|vip)(?![a-z0-9])","edition",name)
+        check=re.sub(r"""(?ix)
+            (/|[?&](?:
+                (?:file|filename|name)=|
+                response-content-disposition=attachment[ +]*;[ +]*filename=[\"']?
+            ))
+            ([^/?&#\\;\"']{1,255}\.apk)(?=[\"'?#&\s]|$)
+        """,filename,check)
         if _RESTRICTED.search(check) or re.search(
             r"(?i)\b(?:pro|plus)[\W_]+(?:only|members|subscription|server|access)\b", value
         ):

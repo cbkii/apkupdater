@@ -127,6 +127,7 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
     var pack by remember {mutableStateOf(false)}
     val scroll=rememberScrollState()
 
+    var bulkPreview by remember {mutableStateOf(false)}
     var confirm by remember {mutableStateOf("")}
 
     val available=Policies.available()
@@ -174,10 +175,16 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
         Surface(Modifier.fillMaxSize()){
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=14.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    TextButton(onClick=::back){Text("Back")}
+                    NavigateUp(action=::back)
                     Text(if(links)"Add source" else if(global)"Global sources" else "Update sources",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
 
                 }
+                if(bulkPreview)AlertDialog(onDismissRequest={bulkPreview=false},
+                    title={Text("Apply to ${targets.size} apps?")},
+                    text={Text("${targets.count{draft.apps[it]!=original.apps[it]}} overrides change. ${allowed.count{it.isEmpty()}} apps will have no enabled sources. Tracking is unchanged."+
+                        if(draft.disabled!=original.disabled || enabledStores!=storesAtOpen)" Global provider switches also change." else "")},
+                    confirmButton={TextButton(onClick={bulkPreview=false;save()}){Text("Apply")}},
+                    dismissButton={TextButton(onClick={bulkPreview=false}){Text("Cancel")}})
                 if(confirm.isNotEmpty())AlertDialog(onDismissRequest={confirm=""},
                     title={Text("Enable "+displayName(confirm)+"?")},
                     text={Text(buildString {
@@ -203,7 +210,7 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
                     TextButton(enabled=edited,onClick={draft=original;enabledStores=storesAtOpen}){Text("Reset")}
                     if(!global)TextButton(enabled=targets.any{it in draft.apps},onClick={draft=draft.resetSources(targets)}){Text("Use defaults")}
                     Spacer(Modifier.weight(1f))
-                    Button(onClick={save()},enabled=edited){Text(if(targets.size>1)"Save · ${targets.size}" else "Save")}
+                    Button(onClick={if(targets.size>1)bulkPreview=true else save()},enabled=edited){Text(if(targets.size>1)"Save · ${targets.size}" else "Save")}
                 }
                 HorizontalDivider()
                 Column(Modifier.weight(1f).verticalScroll(if(links)rememberScrollState() else scroll),verticalArrangement=Arrangement.spacedBy(4.dp)){

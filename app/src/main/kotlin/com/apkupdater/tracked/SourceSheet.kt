@@ -93,7 +93,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
     }
     fun back(){
         when{
-            task!=null -> task?.cancel()
+            task!=null -> return
             review!=null -> review=null
 
             policy && panel!=Panel.RULES -> policy=false
@@ -150,7 +150,8 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=12.dp)){
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.SpaceBetween) {
-            TextButton(onClick={back()}){Text(if(busy)"Stop" else "Back")}
+            NavigateUp(!busy, ::back)
+            if(busy)CancelWork("Cancel current operation") { task?.cancel() }
 
             if(selected.isNotEmpty() && review==null) TextButton(enabled=!busy,onClick={context.openAppInfo(selected)}){Text("App info")}
         }
@@ -285,13 +286,26 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
                     OutlinedCard(enabled=!busy,onClick={policy=true;message=""},modifier=Modifier.fillMaxWidth()){
                         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                             Text("Update sources",style=MaterialTheme.typography.titleMedium)
-                            Text(allowed.take(3).joinToString(" → "){displayName(it)}.ifEmpty{"Choose sources"}+
+                            Text(allowed.take(3).joinToString(" → "){Channels.names[it]?.name ?: displayName(it)}.ifEmpty{"Choose sources"}+
                                 if(allowed.size>3)" +${allowed.size-3}" else "",style=MaterialTheme.typography.bodyMedium)
                             val links=remember(epoch){store.followed().filter{it.pkg==pkg}}
                             links.forEach{link->val a=Asset.parse(link.url);Text("${a.owner}/${a.repo} · ${linkMode(a)}",style=MaterialTheme.typography.bodySmall)}
-                            Text("$mode · ${store.installerFor(pkg)}",style=MaterialTheme.typography.labelLarge)
+                            if(tracked && !pinned)Text("$mode · ${store.installerFor(pkg)}",style=MaterialTheme.typography.labelLarge)
+                            if(Policies.book.memberships(pkg).isNotEmpty()){
+                                val orderBy=when{
+                                    rule.preferredSource.isNotBlank() || rule.order.isNotEmpty()->"App priority"
+                                    Policies.book.rules(pkg).any{it.order.isNotEmpty() || it.preferredSource.isNotEmpty()}->"Group priority"
+                                    Channels.expand(Policies.book.order)!=feeds->"Custom global priority"
+                                    else->Policies.book.memberships(pkg).entries.firstOrNull{it.value.order.isNotEmpty()}?.let{"Suggested by "+it.key}
+                                }
+                                if(orderBy!=null)Text(orderBy,style=MaterialTheme.typography.bodySmall)
+                            }
                             Text("Edit priority, behaviour and installer",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.bodySmall)
                         }
+                    }
+                    if(!busy)AppGroups(pkg,Policies.book){next->
+                        runCatching { Policies.save(next) }.onSuccess { revision++;snapshot=store.cache() }
+                            .onFailure { message="Could not save this correction" }
                     }
                 }else TextButton(onClick={policy=true}){Text("Update sources")}
                 if(store.conflict)OutlinedButton(enabled=!busy,onClick={store.keepLocal();refresh()}){Text("Replace server rules with local choices")}

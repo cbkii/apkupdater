@@ -825,9 +825,7 @@ fun ProgressBanner(viewModel: com.apkupdater.viewmodel.UpdatesViewModel) {
                 "${elapsed/60}m ${elapsed%60}s · You can browse other tabs",
                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if(checking && elapsed>=5)androidx.compose.material3.TextButton(onClick={viewModel.cancelRefresh()}) {
-            Text("Stop check")
-        }
+
     }
 }
 

@@ -312,7 +312,7 @@ class UpdateQueue(
                         results.entries.sortedBy{if(it.key in running)0 else 1}.forEach{(u,msg)->
                             Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
                                 Text(u.name+" · "+msg,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
-                                if(u in running && bulk)TextButton(onClick={cancel(u)}){Text("Cancel")}
+                                if(u in running && bulk)CancelWork("Cancel download") { cancel(u) }
                             }
                         }
                     }
@@ -323,8 +323,8 @@ class UpdateQueue(
                 else if(!busy)TextButton(onClick={results.clear()}){Text("Done")}
             },
             dismissButton={
-                if(busy && waiting==null)TextButton(onClick=::stop){Text("Cancel")}
-                if(waiting!=null)TextButton(onClick={task?.cancel()}){Text("Stop waiting")}
+                if(busy && waiting==null)CancelWork("Cancel remaining updates",::stop)
+                if(waiting!=null)CancelWork("Stop waiting for installer") { task?.cancel() }
                 if(!busy && retry.isNotEmpty())TextButton(onClick={start(retry,bulk,true)}){Text("Retry incomplete")}
             })
     }
