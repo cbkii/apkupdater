@@ -1,4 +1,4 @@
-# APKUpdater service 3.1.17
+# APKUpdater service 3.1.19
 
 The Debian companion is optional. A restricted SSH command starts a process for each request. There is no daemon, new listener, cron job, inbound HTTP, password exchange or shared Telegram login. One service account serves one policy owner. The package contains no profiles, signing material, downloads or channel IDs. The architecture-independent package targets Debian 13 with Python 3.11 or later and native Android build tools.
 
@@ -7,7 +7,7 @@ The Debian companion is optional. A restricted SSH command starts a process for 
 Check the release hashes first. On the Debian host run
 
 ```sh
-sudo apt install ./apkupdater-service_3.1.17_all.deb
+sudo apt install ./apkupdater-service_3.1.19_all.deb
 apkupdater-service init
 apkupdater-service doctor
 ```
@@ -184,10 +184,13 @@ Normal permitted feed lookups retain at most 500 distinct publisher/post referen
 
 To let the paired owner test a lead, add a private file `channel-candidates.json` in the service data directory with mode 600. Use a JSON object keyed by a verified numeric broadcast ID. Each value has a display `name`, optional public `handle` without @ and optional `targets` array of mapped packages. Keep reference-only feeds out. Entries are inactive until the owner confirms one channel and one app on Android. Only one pilot may be active across the account. Stop it in Telegram sources before removing a mapping or reverting the service. `client-pilot.json` holds that decision, and `publisher-history.json` contains local observations. Keep both private.
 
-### Release policies and project discovery in 3.1.17
+### Release policies and project discovery in 3.1.19
 
 The existing protocol 2 profile response advertises `releaseRules` and `upstream2`. Older clients omit these fields. Preview 20 deduplicates identical rule objects in a request-local table. The service expands and validates references before computing the policy revision. History-dependent checks use the first page of GitHub releases and the latest endpoint, or the F-Droid package listing. An explicitly fixed asset tag stays fixed. A changed tag, a higher Android code or fresher upload cannot override installed lineage. The client rechecks its own current settings at download and installer handoff.
 
 `upstream2` is a bounded project metadata lookup under the existing restricted command and writer lease. The client requests at most two unresolved packages per GitHub check. It checks tracking, device state, source policy and installation evidence before the request and again before saving suggestions. A discovery request allows at most three GitHub calls, twelve per rolling hour for the service and at most two searches per hour. One-hour backoff follows a provider failure. Conditional public metadata reads share the private ETag cache. The decision cache contains at most 256 records keyed by package and evidence, normally valid for a day or six hours after an empty lookup. No APK transfer, browser job, new token or timer is required for discovery.
 
 Use **Source policies → Undo** for the last local edit. Before downgrading the service, finish any checks and revert advanced release policies or keep the client offline. Older services cannot evaluate these policies. Keep the last compatible service package and private configuration backup. Do not replace server credentials, transport configuration or Android app data.
+
+### Explicit file requests
+Preview 21 uses the optional rock4 capability for an individual RockMods download. A different advertised edition can be requested for manual review after an exact package listing match. Normal checks do not fetch another edition on their own. The restricted operation accepts the current policy revision, request ID and exactly one permitted package. It cannot take a URL, choose another provider or enable a disabled source. Signatures, package, architecture, browser limits, paid-route exclusions and installer verification still apply.

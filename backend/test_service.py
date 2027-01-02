@@ -465,6 +465,42 @@ class Tests(unittest.TestCase):
             self.assertEqual(p.catalog(token,pkg)["offers"][0]["version"],"6.110.2")
             browser.assert_called_once()
 
+    def test_manual_rock_alternative_separate_from_updates(self):
+        profile=dict(rock="example",terms=["Example"],requireEdition=True,edition="Original")
+        self.row.update(sources=["RockMods"])
+        listing=dict(link="https://www.rockmods.net/apps/example",version="5.8",issue="Different edition",packageListed=True)
+        with patch.dict(p.CONFIG,apps={pkg:profile}), patch.object(acquisition,"listing",return_value=listing), patch.object(
+                acquisition,"browser",return_value="owner verification on mirror") as browser:
+            token=self.sync()["token"]
+            self.assertEqual(p.catalog(token,pkg)["offers"][0]["stage"],"alternative")
+            browser.assert_not_called()
+            listing["routeCount"]=1
+            result=p.catalog(token,pkg,rock_only=True)["offers"][0]
+            self.assertIn("owner verification",result["issue"])
+            self.assertTrue(browser.called)
+            count=browser.call_count
+            p.catalog(token,pkg,rock_only=True)
+            self.assertEqual(browser.call_count,count)
+            self.row.update(sources=[])
+            changed=self.sync(token)["token"]
+            with self.assertRaises(ValueError):p.catalog(changed,pkg,rock_only=True)
+            with self.assertRaises(ValueError):p.catalog(token,pkg,rock_only=True)
+
+    def test_manual_rock_no_wrong_package_or_telegram(self):
+        self.row.update(sources=["RockMods","Telegram"])
+        listing=dict(link="https://www.rockmods.net/apps/example",version="5.8",issue="Different edition",packageListed=False)
+        with patch.dict(p.CONFIG,apps={pkg:dict(rock="example")}), patch.object(acquisition,"listing",return_value=listing), patch.object(
+                acquisition,"browser") as browser, patch.object(channels,"releases") as read_feed:
+            p.catalog(self.sync()["token"],pkg,rock_only=True)
+            browser.assert_not_called()
+            read_feed.assert_not_called()
+
+    def test_per_stage_public_wait(self):
+        import browser
+        self.assertGreater(browser.idle_limit("zdrive.to",True),60)
+        self.assertEqual(browser.idle_limit("zdrive.to",False),30)
+        self.assertEqual(browser.idle_limit("notzdrive.to",True),30)
+
     def test_rock_fallback(self):
         channel = dict(id=12345,name="example1",source="RockMods",fallbackFor="RockMods")
         self.row.update(individual=True,sources=["tg:12345","RockMods"])

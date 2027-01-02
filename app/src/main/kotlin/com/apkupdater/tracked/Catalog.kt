@@ -215,13 +215,15 @@ class Tracked(context:Context) {
             add("Metadata · ${s.optInt("metadataMiB")} MiB · ${s.optInt("metadataDays")} days")
         }
     }
-    private fun catalog(spec:String,hello:JSONObject,token:String,only:String):JSONObject {
+    private fun catalog(spec:String,hello:JSONObject,token:String,only:String,rockOnly:Boolean):JSONObject {
+        if(rockOnly && (only.isBlank() || !hello.optBoolean("rock4") || !Policies.allows(only,"RockMods")))
+            throw ImportError("Check RockMods access and update the companion to 3.1.18.")
         val target=if(only.isBlank())"" else " $only"
         if(!hello.optBoolean("recovery"))
             return request(spec,(if(hello.optBoolean("compact"))"catalog3 " else "catalog2 ")+token+target)
         val id=java.util.UUID.randomUUID().toString().replace("-","")
         return try {
-            request(spec,"catalog4 $token $id$target")
+            request(spec,(if(rockOnly)"rock4" else "catalog4")+" $token $id$target")
         } catch(e:Exception) {
             // A broken stream may have lost the reply. Only read this exact
             // completed check. Never reissue provider work or retry rejection.
@@ -238,7 +240,7 @@ class Tracked(context:Context) {
         return request(spec,"upstream2 $data").also{check(enabled && server==spec && Policies.canDiscover(pkg))}
     }
     private fun request(spec:String,cmd:String):JSONObject=PrivateSSH.request(this,spec,cmd){wire ->
-        val stream=if(cmd.startsWith("catalog3 ") || cmd.startsWith("catalog4 ") || cmd.startsWith("recover4 "))java.util.zip.GZIPInputStream(wire) else wire
+        val stream=if(cmd.startsWith("rock4 ") || cmd.startsWith("catalog3 ") || cmd.startsWith("catalog4 ") || cmd.startsWith("recover4 "))java.util.zip.GZIPInputStream(wire) else wire
         val buf=ByteArray(1048577)
         var total=0
         while(total<buf.size) {
@@ -384,7 +386,7 @@ class Tracked(context:Context) {
             }
         }
     }
-    fun refresh(only:String="",eligible:Set<String>?=null):Snapshot = synchronized(lock) {
+    fun refresh(only:String="",eligible:Set<String>?=null,rockOnly:Boolean=false):Snapshot = synchronized(lock) {
         check(enabled && !Policies.invalid) { "Invalid source rules" }
         val spec=server
         val links=followed()
@@ -430,7 +432,7 @@ class Tracked(context:Context) {
             val requested=managed+links.map { it.pkg }
             check(links==followed() && enabled && startBook==Policies.book && selection==Policies.following && enabledBefore.intersect(stores.toSet())==Policies.global().intersect(stores.toSet()) && !Thread.currentThread().isInterrupted)
             val data=if(only.isEmpty() || only in requested)
-                catalog(spec,hello,token,only)
+                catalog(spec,hello,token,only,rockOnly)
             else JSONObject().put("offers",org.json.JSONArray()).put("errors",org.json.JSONArray()).put("token",token)
             require(data.getString("token")==token)
             data.optJSONObject("lastCheck")?.let { prefs.edit().putString("lastWork",it.toString()).apply() }

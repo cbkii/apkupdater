@@ -11,6 +11,7 @@ fun Tracked.ranked(items: List<Offer>) = items.filter {
 }.sortedWith(compareBy<Offer> {
     when {
         skipped(it) -> 6
+        Policies.book.rules(it.pkg).any { r->r.preferredSource==it.provider || r.preferredVariant==it.variantId } -> -1
         it.issue == "Installed file" -> 3
         it.issue.isNotBlank() && !it.recoverable -> 5
         it.hint.startsWith("Lower") -> 4

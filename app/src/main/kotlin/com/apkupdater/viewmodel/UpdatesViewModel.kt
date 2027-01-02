@@ -285,6 +285,23 @@ class UpdatesViewModel(
 
 	fun state(): StateFlow<UpdatesUiState> = state
 
+    /** Refresh this package only, keeping unrelated and in-flight cards intact. */
+    suspend fun checkPackage(pkg:String):String=withContext(Dispatchers.IO) {
+        if(!mutex.tryLock())return@withContext "Another check is running. Try again when it finishes."
+        try {
+            if(pkg !in Policies.following || !Policies.active(pkg))return@withContext "Track or resume this app first."
+            val done=java.util.Collections.synchronizedSet(mutableSetOf<Source>())
+            var failures=emptyList<String>()
+            val results=updatesRepository.updates(target=pkg,onSourceAnswered={done.add(it)},
+                onSourceError={list,_->failures=list.distinct()}).lastOrNull().orEmpty()
+            if(done.isEmpty())return@withContext if(failures.isEmpty())"No source answered. Check Update sources." else "Failed · "+failures.joinToString()
+            setSuccess(results.filter{it.packageName==pkg},answered=done.toSet(),target=pkg)
+            val current=state.value.updates().any{it.packageName==pkg && it.source in done && Policies.isUpgrade(it)}
+            val outcome=if(current)"Update available" else "No automatic upgrade"
+            "$outcome · ${done.size} sources checked"+if(failures.isEmpty())"" else " · Failed: "+failures.joinToString()
+        } finally {mutex.unlock()}
+    }
+
 	/**
 	 * @param only check this one source alone, from the ⋮ menu. The cards the other sources found
 	 * earlier stay on screen — see [setSuccess]. Null checks everything.
@@ -827,7 +844,8 @@ class UpdatesViewModel(
 		updates: List<AppUpdate>,
 		answered: Set<Source>? = null,
 		only: Source? = null,
-		keepLabel: Boolean = false
+		keepLabel: Boolean = false,
+        target:String?=null
 	) {
 		// Read the ignore list once, outside: the block below can be re-run under contention
 		// and must stay free of side effects.
@@ -858,7 +876,7 @@ class UpdatesViewModel(
 			enabled = updatesRepository.enabledSources().toSet()
 			ignoredApps = Policies.installed - Policies.following
 			installedNow = (state.value.updates() + state.value.skipped())
-				.filter { it.source !in answered }
+				.filter { it.source !in answered || target!=null && it.packageName!=target }
 				.map { it.packageName }
 				.distinct()
 				.associateWith { getInstalledVersionCode(it) }
@@ -876,7 +894,7 @@ class UpdatesViewModel(
 			// The skipped cards are kept by the same rules: a check of one source must not lose the
 			// other sources' skipped cards, or ⋮ → "Show skipped" would show fewer after it.
 			val kept = if (answered == null) emptyList() else (current.updates() + current.skipped()).filter { card ->
-				card.source !in answered &&
+				(card.source !in answered || target!=null && card.packageName!=target) &&
 					card.source in enabled &&
 					card.packageName !in ignoredApps &&
 					(card.isInstalling ||

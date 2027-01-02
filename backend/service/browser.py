@@ -176,6 +176,12 @@ def wait_seconds(body):
     return longest
 
 
+def idle_limit(host, started):
+    if started and (host in ("zdrive.to","zincdrive.com") or host.endswith((".zdrive.to",".zincdrive.com"))):
+        return 95
+    return 30
+
+
 def countdown(body):
     return wait_seconds(body)>0
 
@@ -305,6 +311,7 @@ def run(k, item, idx=0):
             el.click()
         acted = set()
         last_host = ""
+        last_step = time.monotonic()
         for i in range(196):
             if time.monotonic() >= deadline - 3:
                 return "public download wait expired"
@@ -326,6 +333,7 @@ def run(k, item, idx=0):
                 if not i or last_host != host:
                     print("visit",host,flush=True)
                     last_host = host
+                    last_step = time.monotonic()
                 if re.search(r"(?i)page not found|file (?:was |has been )?(?:removed|deleted|not found)",body):
                     return "missing file on " + host
                 if p.locator('iframe[src*="captcha"],iframe[src*="challenge"],input[type=password],.cf-turnstile').count():
@@ -378,11 +386,14 @@ def run(k, item, idx=0):
                 if key!=step_key(p,n,label):
                     continue
                 acted.add(key)
+                last_step = time.monotonic()
                 n.click(timeout=min(14000,max(1000,(deadline-time.monotonic())*1000)))
             elif len(choices) > 1:
                 return "multiple download targets"
             if (
-                i > 29
+                # A new page may show no buttons while a free link is being prepared.
+                # Count idleness from the last transition, within the original deadline.
+                time.monotonic() - last_step > idle_limit(host, bool(acted))
                 and not choices
                 and not pending
                 and not re.search("wait|second|preparing|loading|generating", body, re.I)

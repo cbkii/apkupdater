@@ -1,6 +1,8 @@
 # APKUpdater [![](https://github.com/rumboalla/apkupdater/workflows/Android%20Build/badge.svg)](https://github.com/rumboalla/apkupdater/actions?query=workflow%3A%22Android+Build%22)
 
-## Native preview 20
+## Native preview 21
+
+Tap **Apps → an app → Check for updates**. Choose **Download** on an individual release and inspect its signing identity before opening your installer. You can remember the source, the edition or both. With companion 3.1.19 you can request a different RockMods edition directly without making it eligible for automatic installation.
 
 Open **Apps → an app → Versions & releases** to follow the installed channel, wait for a release to mature or stay one minor line behind. Preview filters against saved examples and review suggested GitHub projects without enabling another source. The optional [Debian companion](backend/README.md) supports bounded repository lookups and historical project checks. [Version rules and limitations](USER_GUIDE.md#versions--releases)
 

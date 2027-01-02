@@ -1,6 +1,15 @@
-# APKUpdater · Preview 20
+# APKUpdater · Preview 21
 
-Install the signed **APKUpdater-Tracked-preview20.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
+Install the signed **APKUpdater-Tracked-preview21.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
+
+## Check one app and get a file
+
+1. Open **Apps**, tap the app name and choose **Check for updates**. Only tracked, active apps use this action. The check uses the app’s enabled sources. Other apps keep their results.
+2. For a matching upgrade open **Updates** and use **Update**. For another edition, stay in the app details and find **Available releases**. Tap **Download** on the specific release you want. A file request for a RockMods listing uses only that site on companion 3.1.19.
+3. Check the downloaded version, edition and certificate. Choose **Install with…** to open the selected installer. Android can reject a different signing certificate even when the APK itself is valid. Never remove the installed app to work around an error.
+4. To prefer this source or edition, use the release menu or **Remember this choice** after verification. A source preference orders matching candidates. A preferred edition does not approve an automatic switch. To undo matching preferences use **History → Reset matching rules**.
+
+If a mirror requires owner verification, use **Source** and then **Import APK for this release** in that release’s menu. A successful website listing alone is insufficient to verify the file.
 
 ## Versions & releases
 
@@ -8,10 +17,10 @@ Choose **Apps → an installed app → Versions & releases**. Leave **Installed 
 
 - **Channel** narrows the possible releases. A beta stays on its beta line. A different channel can be explored without making a cross-channel build an automatic upgrade.
 - **Choose** selects the latest compatible build, the publisher’s latest marker, a previous release, a previous minor line, a release lag or an exact version. For example, with 2.26.13, 2.26.11 and 2.25.12 available, previous minor selects 2.25.12 from 2.25.3. Previous release selects 2.26.11. Missing history leaves no recommendation.
-- Expand the limits for a branch such as **2.25**, inclusive numeric limits, minimum age or a temporary deferral. The later of publication and file modification sets the age. An unknown publication date cannot satisfy a minimum age.
+- Open **Advanced rules → Branch, range and timing** for a branch such as **2.25**, inclusive numeric limits, minimum age or a temporary deferral. The later of publication and file modification sets the age. An unknown publication date cannot satisfy a minimum age.
 - **Sort by** changes the ordering of eligible releases. A later date or a different hash alone cannot prove a version upgrade. Turn off history fallback to stop if the leading release fails the filters.
 - **Filter releases and files** matches titles, tags, notes, version strings, filenames, editions, architectures and flavours. All filters apply. Missing fields cannot satisfy a rule. Advanced patterns support simple character classes, anchors and one quantifier. Avoid groups, backreferences and repetition counts.
-- **Preview** uses cached examples, with no network requests. Tap a file family or edition to derive a filter. Inspect the examples again before saving. A rule match still requires a compatible installed edition, package, signature and higher Android build before handoff. If examples are empty, check the source once and reopen the editor.
+- **Preview matches** uses cached examples, with no network requests. Tap a file family or edition to derive a filter. Inspect the examples again before saving. A rule match still requires a compatible installed edition, package, signature and higher Android build before handoff. If examples are empty, check the source once and reopen the editor.
 
 **Restore inherited defaults → Save** removes the app override. Configure defaults under **Settings → Sources → Source priority → Versions & releases**. In **Settings → Backup and tools → Source policies**, edit a named group or export and import the policy file. App overrides take precedence over the last matching named group, then the global rule. For bulk edits, select apps, open the source editor, apply the version rule and save the selection. Only selected apps change. Source exclusions still apply.
 

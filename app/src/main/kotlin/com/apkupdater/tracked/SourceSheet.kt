@@ -28,17 +28,17 @@ import java.util.Date
 
 enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COMPARE, DEVICE }
 
-@Composable fun SourceSheet(selected:String="", panel:Panel=Panel.DETAILS, incoming:Uri?=null, find:(()->Unit)?=null, serverCheck:(()->Unit)?=null, schedule:(()->Unit)?=null, close:()->Unit) {
+@Composable fun SourceSheet(selected:String="", panel:Panel=Panel.DETAILS, incoming:Uri?=null, find:(()->Unit)?=null, serverCheck:(()->Unit)?=null, schedule:(()->Unit)?=null, checkOne:(suspend (String)->String)?=null,seeUpdates:(()->Unit)?=null,close:()->Unit) {
     val context=LocalContext.current
     androidx.compose.ui.window.Dialog(onDismissRequest=close,
         properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
         Surface(Modifier.fillMaxSize()) {
-            Details(remember { Tracked(context) },selected,panel,incoming,find,serverCheck,schedule,close)
+            Details(remember { Tracked(context) },selected,panel,incoming,find,serverCheck,schedule,checkOne,seeUpdates,close)
         }
     }
 }
 
-@Composable private fun Details(store:Tracked,selected:String,panel:Panel,incoming:Uri?,find:(()->Unit)?,serverCheck:(()->Unit)?,schedule:(()->Unit)?,close:()->Unit) {
+@Composable private fun Details(store:Tracked,selected:String,panel:Panel,incoming:Uri?,find:(()->Unit)?,serverCheck:(()->Unit)?,schedule:(()->Unit)?,checkOne:(suspend (String)->String)?,seeUpdates:(()->Unit)?,close:()->Unit) {
 
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
@@ -92,6 +92,37 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
         snapshot=store.cache()
         message="Saved on this device. Sync pending if connected."
         revision++
+    }
+    fun downloadFile(listed:Offer)=job("Preparing ${listed.sourceTitle}…"){
+        var o=listed
+        if(!listed.actionable){
+            if(!store.canSend(listed))throw ImportError("Check tracking and source settings.")
+            message="Finding the file on ${listed.sourceTitle}…"
+            val web=listed.provider=="RockMods"
+            val checked=runInterruptible(Dispatchers.IO){store.refresh(only=listed.pkg,rockOnly=web)}
+            snapshot=checked
+            revision++
+            val match=store.ranked(checked.items.filter{it.pkg==listed.pkg}).singleOrNull{
+                it.provider==listed.provider && it.label==listed.label && it.origin==listed.origin
+            }?:throw ImportError("Listing changed. Choose the file from the refreshed results.")
+            if(!match.actionable)throw ImportError(match.issue.ifBlank{"No verified file yet. Open the source or import a download."})
+            if(listed.version.isNotBlank() && progression(listed.version,match.version)!=0)
+                throw ImportError("Version changed to ${match.version}. Check the refreshed result before downloading.")
+            o=match
+        }
+        message="Downloading ${o.sourceTitle}…"
+        var last=0L
+        val result=withContext(Dispatchers.IO){
+            val running=currentCoroutineContext()
+            store.review(o){n->
+                running.ensureActive()
+                if(n-last>=1048576 || n==o.bytes){
+                    last=n
+                    message=if(n==o.bytes)"Verifying file…" else if(o.bytes>0)"Downloading ${n*100/o.bytes}%" else "Downloading ${n/1048576} MiB"
+                }
+            }
+        }
+        store.record(result);review=result;message="";revision++
     }
     fun back(){
         when{
@@ -236,9 +267,22 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
                             }
                             if (pending.isNotEmpty()) message="Still awaiting confirmation. Check $via before retrying."
                         }
-                    }){Text("Open installer for review")}
+                    }){Text("Install with $via")}
                 }
                 else if(active.result.handoff) Text("Check tracking, source restrictions and paused or skipped releases before installing.")
+                if(!active.offer.local && active.offer.recoverable){
+                    val file=active.offer
+                    val current=Policies.book.apps[file.pkg]?:Rule()
+                    Section("Remember this choice"){
+                        Note("A preference ranks matching updates. It never authorises a different edition.")
+                        TextButton(enabled=!busy,onClick={update(file.pkg,current.copy(preferredSource=file.provider))}){
+                            Text(if(current.preferredSource==file.provider)"Preferred source · ${file.sourceTitle}" else "Prefer source · ${file.sourceTitle}")
+                        }
+                        TextButton(enabled=!busy,onClick={update(file.pkg,current.copy(preferredVariant=file.variantId,variantName=file.variantTitle,favourite=""))}){
+                            Text(if(current.preferredVariant==file.variantId)"Preferred edition · ${file.displayEdition}" else "Prefer edition · ${file.displayEdition}")
+                        }
+                    }
+                }
                 FileEvidence(active)
                 TextButton(enabled=!busy,onClick={
                     if(active.file.delete()){review=null;revision++;message="Local copy removed"}else message="Could not remove copy"
@@ -307,6 +351,17 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
                         Switch(tracked,{Policies.track(setOf(pkg),it);snapshot=store.cache()},enabled=!busy,
                             modifier=Modifier.semantics{contentDescription="Track $name"})
                     }
+                    val privateCheck=store.enabled && allowed.any{it in feeds} && (pkg in Policies.managed || store.followed().any{it.pkg==pkg})
+                    if(tracked && !pinned && (checkOne!=null || privateCheck)){
+                        Button(enabled=!busy && allowed.isNotEmpty(),modifier=Modifier.fillMaxWidth(),onClick={
+                            if(checkOne==null)refresh(pkg) else job("Checking $name…"){
+                                message=checkOne(pkg)
+                                snapshot=store.cache()
+                                revision++
+                            }
+                        }){Text(if(checkOne!=null)"Check for updates" else "Check ${Policies.serverName}")}
+                        if(seeUpdates!=null && message.startsWith("Update available"))TextButton(onClick={close();seeUpdates()}){Text("Open Updates")}
+                    }
                     OutlinedCard(enabled=!busy,onClick={policy=true;message=""},modifier=Modifier.fillMaxWidth()){
                         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                             Text("Update sources",style=MaterialTheme.typography.titleMedium)
@@ -356,9 +411,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
                                 Text(if(rule.exclusive.isNotBlank())"Restricted match · see history" else "Preferred match · see history",style=MaterialTheme.typography.bodySmall)
                             Row(Modifier.horizontalScroll(rememberScrollState())){
                                 TextButton(enabled=!busy,onClick={expanded=!expanded}){Text(if(expanded)"Hide history" else "History")}
-                                if(find!=null && tracked)TextButton(enabled=!busy && !pinned,onClick=find){Text("Check stores")}
-                                if(store.enabled && allowed.any{it in feeds} && pkg in Policies.managed)
-                                    TextButton(enabled=!busy && tracked && !pinned,onClick={refresh(pkg)}){Text("Refresh releases")}
+                                if(find!=null && tracked && allowed.any{it in stores})TextButton(enabled=!busy && !pinned,onClick=find){Text("Search stores")}
                             }
                             if(expanded){
                                 val publicKey by produceState(false,pkg,revision){
@@ -383,7 +436,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
                 val issues=health(rows,store.cacheTime(),store::skipped)+Upstreams.health(pkg)
                 if(rows.isNotEmpty()){
                     HorizontalDivider()
-                    Text("Compare releases · ${rows.size}",style=MaterialTheme.typography.titleMedium)
+                    Text("Available releases · ${rows.size}",style=MaterialTheme.typography.titleMedium)
                     if(issues.isNotEmpty())Text(issues.joinToString(" · "),style=MaterialTheme.typography.bodySmall)
                     snap?.takeIf {it.checked>0}?.let {Text("Last check · "+DateFormat.getDateTimeInstance().format(Date(it.checked)),style=MaterialTheme.typography.bodySmall)}
                 }else if(tracked && !pinned)Text(when{
@@ -393,19 +446,8 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
                     else->"No matching releases in the last check"
                 },style=MaterialTheme.typography.bodyMedium)
                 if(rows.isNotEmpty())
-                    Releases(store,pkg,rows,busy,refresh={refresh(pkg)},download={o->
-                        job("Downloading from ${o.sourceTitle}…"){
-                                        var last=0L
-                                        val result=withContext(Dispatchers.IO){
-                                            val running=currentCoroutineContext()
-                                            store.review(o){n->
-                                                running.ensureActive()
-                                                if(n-last>=1048576 || n==o.bytes){last=n;message=if(n==o.bytes)"Verifying…" else "Downloading ${n*100/o.bytes}%"}
-                                            }
-                                        }
-                                        store.record(result);review=result;message="";revision++
-                                    }
-                    },pick=::pick,skip={store.skip(it);revision++},change={update(pkg,it)})
+                    Releases(store,pkg,rows,busy,download=::downloadFile,
+                        pick=::pick,skip={store.skip(it);revision++},change={update(pkg,it)})
             }
         }
     }

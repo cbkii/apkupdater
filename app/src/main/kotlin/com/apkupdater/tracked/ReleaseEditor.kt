@@ -39,6 +39,9 @@ import androidx.compose.ui.window.DialogProperties
     var mapping by remember{mutableStateOf(rule)}
     var filters by remember{mutableStateOf(draft.filters.isNotEmpty())}
     var limits by remember{mutableStateOf(draft.minimum.isNotEmpty() || draft.maximum.isNotEmpty() || draft.branch.isNotBlank() || draft.days!=0 || draft.deferUntil!=0L)}
+    var advanced by remember{mutableStateOf(false)}
+    var preview by remember{mutableStateOf(false)}
+    var project by remember{mutableStateOf(false)}
     var exemplars by remember{mutableStateOf(false)}
     val context=LocalContext.current
     val old=remember(pkg){if(pkg.isBlank())"" else Tracked(context).installed(pkg)?.versionName.orEmpty()}
@@ -62,17 +65,26 @@ import androidx.compose.ui.window.DialogProperties
                 if(!valid)Text("Check the range, channel, release or filter pattern.",color=MaterialTheme.colorScheme.error)
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
                     if(old.isNotBlank())Text("Installed · $old",color=MaterialTheme.colorScheme.primary)
+                    Text("Which updates should appear?",style=MaterialTheme.typography.titleMedium)
+                    Hint("Leave these defaults to follow the edition you have. Download other builds from the app’s release list.")
                     Choices(trains,draft.channel,"Channel"){edit(draft.copy(channel=it))}
+                    if(draft.channel=="Installed")Hint("Keep the current release channel, including beta if installed.")
                     if(draft.channel=="Custom")Field("Channel keyword",draft.custom,40){edit(draft.copy(custom=it))}
                     if(draft.channel!="Installed")Hint("Channel filters never switch installed editions. Other builds stay manual.")
-                    Choices(strategies,draft.strategy,"Choose"){edit(draft.copy(strategy=it))}
+                    Choices(strategies,draft.strategy,"Version"){edit(draft.copy(strategy=it))}
                     when(draft.strategy){
+                        "Latest compatible"->Hint("Show the newest matching upgrade. Rebuilds and different editions stay manual.")
+                        "Previous release"->Hint("Stay one eligible release behind the latest.")
                         "Exact version"->Field("Version to follow",draft.pin){edit(draft.copy(pin=it))}
                         "Lag"->Choices((1..30).map{it.toString()},draft.lag.toString(),"Releases behind"){edit(draft.copy(lag=it.toInt()))}
                         "Previous minor"->Hint("Newest compatible release on the line before the newest major.minor.")
                         "Publisher latest"->Hint("Requires a publisher’s designated release.")
                     }
                     if(draft.history())Hint("Requires enough release history from one provider. Missing history gives no recommendation.")
+                    if(own)TextButton(onClick={own=false;resetMixed=nested && pkg.isBlank();draft=inherited;limits=false;filters=false}){Text("Restore inherited defaults")}
+                    HorizontalDivider()
+                    TextButton(onClick={advanced=!advanced}){Text(if(advanced)"Hide advanced rules" else "Advanced rules · timing, versions and files")}
+                    if(advanced){
                     TextButton(onClick={limits=!limits}){Text(if(limits)"Hide version limits" else "Branch, range and timing")}
                     if(limits){
                         Field("Branch prefix · e.g. 2.8",draft.branch){edit(draft.copy(branch=it))}
@@ -104,10 +116,11 @@ import androidx.compose.ui.window.DialogProperties
                         }
                         if(draft.filters.size<8)OutlinedButton(onClick={edit(draft.copy(filters=draft.filters+ReleaseFilter()))}){Text("Add filter")}
                     }
-                    TextButton(onClick={own=false;resetMixed=nested && pkg.isBlank();draft=inherited;limits=false;filters=false}){Text("Restore inherited defaults")}
+                    }
                     if(pkg.isNotEmpty()){
                         HorizontalDivider()
-                        Text("Preview · saved evidence",style=MaterialTheme.typography.titleMedium)
+                        TextButton(onClick={preview=!preview}){Text(if(preview)"Hide examples" else "Preview matches · ${samples.size} saved examples")}
+                        if(preview){
                         if(samples.isEmpty())Hint("Check this app first to see examples. No provider request is made here.")
                         else if(valid){
                             Hint("Tap a file or edition to reuse its pattern. Preview checks release rules only.")
@@ -133,7 +146,12 @@ import androidx.compose.ui.window.DialogProperties
                             }
                             if(samples.size>5)TextButton(onClick={exemplars=!exemplars}){Text(if(exemplars)"Show less" else "Show more")}
                         }
-                        mapping?.let{r->RepositoryPicker(pkg,r){mapping=it}}
+                        }
+                        mapping?.let{r->
+                            HorizontalDivider()
+                            TextButton(onClick={project=!project}){Text(if(project)"Close GitHub suggestions" else "GitHub project · find or correct")}
+                            if(project)RepositoryPicker(pkg,r){mapping=it}
+                        }
                     }
                     Spacer(Modifier.height(24.dp))
                 }

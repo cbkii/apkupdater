@@ -63,6 +63,8 @@ import androidx.compose.material3.*
 fun AppsScreen(
     viewModel:AppsViewModel=koinViewModel(),
     nativeUpdates:Set<String> = emptySet(),
+    checkOne:(suspend (String)->String)?=null,
+    seeUpdates:(()->Unit)?=null,
     onFindUpdates:(AppInstalled)->Unit={}
 ){
     val state by viewModel.state().collectAsStateWithLifecycle()
@@ -88,7 +90,7 @@ fun AppsScreen(
     var detail by rememberSaveable {mutableStateOf("")}
     if(detail.isNotEmpty()){
         val app=inventory.firstOrNull{it.packageName==detail}
-        SourceSheet(detail,find=app?.let{{detail="";onFindUpdates(it)}}){detail=""}
+        SourceSheet(detail,checkOne=checkOne,seeUpdates=seeUpdates,find=app?.let{{detail="";onFindUpdates(it)}}){detail=""}
     }
     val sections=remember(apps,index,filter.group){
         if(filter.group in setOf("Smart groups","Groups","On-device access"))apps.flatMap { app->

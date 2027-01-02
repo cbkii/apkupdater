@@ -27,7 +27,7 @@ import kotlinx.coroutines.withContext
     }
     if(open)Column(verticalArrangement=Arrangement.spacedBy(6.dp),content=body)
 }
-@Composable private fun Note(s:String){
+@Composable internal fun Note(s:String){
     if(s.isNotBlank())Text(s,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
 }
 @Composable fun FileSummary(r:Review){
@@ -119,7 +119,7 @@ private fun Offer.verdict(cert:String)=when{
 }
 }
 @Composable fun Releases(store:Tracked,pkg:String,rows:List<Offer>,busy:Boolean,
-    refresh:()->Unit,download:(Offer)->Unit,pick:(Offer,Boolean)->Unit,skip:(Offer)->Unit,change:(Rule)->Unit){
+    download:(Offer)->Unit,pick:(Offer,Boolean)->Unit,skip:(Offer)->Unit,change:(Rule)->Unit){
     val pm=store.app.packageManager
     val app=remember(pkg){pm.getPackageInfo(pkg,PackageManager.GET_PERMISSIONS)}
     val permissions=app.requestedPermissions.orEmpty().toSet()
@@ -136,7 +136,7 @@ private fun Offer.verdict(cert:String)=when{
     }
     val baseline=rows.firstOrNull{states[it]==ResultKind.Installed}
     if(installed!=null && rows.none{states[it]==ResultKind.Upgrade && !store.skipped(it)})
-        Text("No eligible upgrade for the installed variant",style=MaterialTheme.typography.titleSmall)
+        Text("No automatic upgrade. You can still choose a different release below.",style=MaterialTheme.typography.titleSmall)
     var chosen by remember(pkg,rows){mutableStateOf(emptySet<String>())}
     val selected=rows.filter{it.key in chosen}
     var comparing by remember{mutableStateOf(false)}
@@ -177,13 +177,13 @@ private fun Offer.verdict(cert:String)=when{
                     Box {
                         IconButton(onClick={menu=true}){Icon(Icons.Default.MoreVert,"Release options")}
                         DropdownMenu(menu,{menu=false}){
-                            val variant=o.variantTitle
+                            val variant=o.displayEdition
                             val id=o.variantId
                             val source=o.sourceTitle
                             val options=listOf(
-                                "Prioritise $variant" to "First among matching upgrades. No edition switch.",
+                                "Prefer edition · $variant" to "First among matching upgrades. No edition switch.",
                                 "Restrict to $variant" to "Hide competing variants across sources.",
-                                "Prioritise $source" to "Check here first. Allow other permitted sources.",
+                                "Prefer source · $source" to "Check here first. Allow other permitted sources.",
                                 "Restrict to $source" to "No fallback to other sources.",
                                 "Exclude this variant" to "Hide future releases of $variant.",
                                 (if(skipped)"Undo skip" else "Skip this release") to "Applies to this file only.",
@@ -220,15 +220,17 @@ private fun Offer.verdict(cert:String)=when{
                 o.listing?.let { info->
                     if(info.credit.isNotBlank())Note("Mod credit · "+info.credit)
                 }
+                if(o.issue.contains("Different edition"))Note("This edition differs from the installed one. Download to check signing and compatibility.")
                 val verdict=o.verdict(cert)
                 Text(verdict,color=if(verdict.startsWith("High"))MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     style=MaterialTheme.typography.labelLarge)
-                if(o.issue.isNotBlank() && o.issue!="Installed file")
+                if(o.issue.isNotBlank() && o.issue!="Installed file" && !o.issue.startsWith("listing · Different edition"))
                     Note(if(o.issue.startsWith("Stale")) "Cached listing · recheck before use" else o.issue)
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    if(!o.actionable && o.issue!="Installed file" && !skipped)
-                        FilledTonalButton(enabled=!busy && store.enabled,onClick=refresh){Text("Retry check")}
-                    if(o.actionable && !skipped)FilledTonalButton(enabled=!busy && store.enabled,onClick={download(o)}){Text(if(o.issue.isBlank()) "Download & verify" else "Retry download")}
+                    if(status!=ResultKind.Installed && o.issue!="Installed file" && !skipped && o.stage!="mismatch")
+                        Button(enabled=!busy && store.canSend(o),onClick={download(o)}){
+                            Text(if(o.actionable || o.stage=="alternative" || o.issue.contains("Different edition"))"Download" else "Retry download")
+                        }
                     Link(if(o.post.isNotBlank())"Post" else "Source",o.post.ifBlank{o.origin})
                 }
                 Section("What changed"){

@@ -101,7 +101,10 @@ class UpdatesRepository(
         scheduled: Boolean = false,
         target: String? = null
     ) = flow<List<AppUpdate>> {
-        fun include(source: Source) = isEnabled(source) && (only == null || only == source)
+        fun include(source: Source) = isEnabled(source) && (only == null || only == source) &&
+            (target==null || if(source==CustomServerSource)
+                Policies.active(target) && target in Policies.following && Policies.configured(target).any{it in com.apkupdater.tracked.feeds}
+             else Policies.allows(target,source.name))
         appsRepository.getApps().collect { result ->
             result.onSuccess { apps ->
                 // The watched apps go in as if installed at the version last seen (build 193), so

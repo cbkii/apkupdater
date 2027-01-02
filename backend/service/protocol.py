@@ -427,7 +427,7 @@ def recover(token, request):
 
 def brief():
     state=effective_policy()
-    return dict(schema=2,smart=2,releaseRules=True,upstream2=True,compact=True,recovery=True,limits=limits(),lastCheck=health(),target=target_id(),packages=packages,
+    return dict(schema=2,smart=2,releaseRules=True,upstream2=True,rock4=True,compact=True,recovery=True,limits=limits(),lastCheck=health(),target=target_id(),packages=packages,
                 compareInstalled=[pkg for pkg,profile in CONFIG["apps"].items()
                                   if profile.get("baseline") and profile.get("edition")],
                 token=state.get("token",""),
@@ -480,6 +480,9 @@ def handle(command, out):
         elif re.fullmatch("sync2 [A-Za-z0-9_-]{10,48000}", command):
             raw = command[6:]
             res = accept(json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))))
+        elif re.fullmatch(r"rock4 [a-f0-9]{64} [a-f0-9]{32} [A-Za-z0-9._]{3,220}",command):
+            _,token,request,target=command.split()
+            res=catalog(token,target,request=request,rock_only=True)
         elif re.fullmatch(r"catalog4 [a-f0-9]{64} [a-f0-9]{32}(?: [A-Za-z0-9._]{3,220})?",command):
             _,token,request,*target=command.split()
             res=catalog(token,*target,request=request)
@@ -523,11 +526,11 @@ def handle(command, out):
             return
         else:
             raise ValueError("Unsupported")
-        if command.startswith(("catalog4 ","recover4 ")):
+        if command.startswith(("catalog4 ","rock4 ","recover4 ")):
             res["lastCheck"]=health()
         data = json.dumps(res, ensure_ascii=True, separators=(",", ":")).encode()
         need(len(data) < 1048576, "response too large")
-        if command.startswith(("catalog3 ","catalog4 ","recover4 ")):
+        if command.startswith(("catalog3 ","catalog4 ","rock4 ","recover4 ")):
             import gzip
             data=gzip.compress(data,compresslevel=3)
         out.write(data)
@@ -674,11 +677,15 @@ def work_order(tasks, jobs, now):
         yield from sorted(batch,key=lambda t:(age.get(t[2],now+1),key(t)))
 
 
-def catalog(token, only="", background=False, request=None):
+def catalog(token, only="", background=False, request=None, rock_only=False):
     st = effective_policy()
     need(st.get("target",target_id()) == target_id(), "sync target")
     need(token == st.get("token") and (not only or only in st["items"]), "stale")
     rules = st["items"]
+    if rock_only:
+        need(only and not background and "RockMods" in rules[only]["sources"]
+             and rules[only].get("behaviour")!="monitor" and CONFIG["apps"].get(only,{}).get("rock")
+             and permitted(rules[only],"RockMods","RockMods"),"source unavailable")
     tasks = []
     identities = {}
     start = time.monotonic()
@@ -708,6 +715,7 @@ def catalog(token, only="", background=False, request=None):
         if background and row.get("behaviour")!="preload": continue
         p = CONFIG["apps"].get(pkg, {})
         for n, src in enumerate(row["sources"]):
+            if rock_only and src!="RockMods":continue
 
             def queue(label, kind, arg, link=""):
                 if not permitted(row, src, label, link=link):
@@ -798,6 +806,12 @@ def catalog(token, only="", background=False, request=None):
             reason in job.get("error","") for reason in ("Multiple free mirrors", "browser controls unavailable")
         )
         prior = old.get(key)
+        if rock_only and (job.get("error","").startswith("listing · Different edition") or
+                          re.fullmatch(r"browser · [1-5] · no supported download on zdrive[.]to · open source or retry",job.get("error",""))
+                          and job.get("waitRevision",0)<2):
+            # One retry after a parser change. Keep provider cooldowns and challenges.
+            retry=False
+            job["waitRevision"]=2
         if (kind=="rock" and not only and not monitor and not budget["browser"] and prior
                 and "Browser queued" in prior.get("issue","") and not prior.get("sha")
                 and 0 <= time.time()-job.get("at",0)<min(180,cfg["freshSeconds"])):
@@ -823,6 +837,7 @@ def catalog(token, only="", background=False, request=None):
                     result=proof(pkg,row,src,label,prior["link"],prior["sha"],prior["date"],p,ledger)
                     if kind=="rock" and prior.get("listing"):
                         result["listing"]=prior["listing"]
+                    if prior.get("manualEdition"):result["manualEdition"]=True
                     if prior.get("releaseInfo"):result["releaseInfo"]=prior["releaseInfo"]
                     if prior.get("channel"):
                         result["channel"]=prior["channel"]
@@ -926,7 +941,7 @@ def catalog(token, only="", background=False, request=None):
                     job.update(next=0,error="")
                     job.pop("queuedAt",None)
                     continue
-                if item["issue"] in ("Different edition","Different package") or item.get("packageListed") is False:
+                if item["issue"]=="Different package" or item.get("packageListed") is False:
                     issue = item["issue"]+" · check package mapping"
                     job.pop("queuedAt",None)
                 elif (
@@ -938,6 +953,13 @@ def catalog(token, only="", background=False, request=None):
                     and unchanged(CACHE/(job["sha"]+".apk"),job["sha"])
                 ):
                     sha = job["sha"]
+                elif item["issue"]=="Different edition" and not rock_only:
+                    # No background traffic for other editions. They need an explicit file request.
+                    answers[key]=dict(put(row,src,label,link,version,"alternative",
+                        issue="Different edition · download for manual review"),pkg=pkg)
+                    job.update(error="",next=0,failures=0)
+                    job.pop("queuedAt",None)
+                    continue
                 elif not budget["browser"] or remaining() < 30 and not only:
                     issue = "Browser queued · resumes on next check"
                     job.setdefault("queuedAt",now)
@@ -1177,6 +1199,7 @@ def catalog(token, only="", background=False, request=None):
                     and (not answers[key].get("sha") or sha==answers[key]["sha"] and job.get("listing")==item.get("revision"))):
                 # Attach only the exact checked release. A failed newer listing must
                 # never relabel a previously verified fallback APK.
+                if item.get("issue")=="Different edition":answers[key]["manualEdition"]=True
                 info=acquisition.describe(item,job,remaining() if not monitor else 0)
                 if info:
                     answers[key]["listing"]=info
@@ -1201,7 +1224,7 @@ def catalog(token, only="", background=False, request=None):
             offer["channel"] = {**(offer.get("channel") or {}), **channels.display(ch)}
     if only:
         for key, value in old.items():
-            if value["pkg"] != only:
+            if value["pkg"] != only or rock_only and value["source"]!="RockMods":
                 answers.setdefault(key, value)
     for key,offer in answers.items():
         state = rules.get(offer["pkg"], {})
@@ -1219,6 +1242,11 @@ def catalog(token, only="", background=False, request=None):
             if state.get("installedName"):
                 offer["eligibility"] = variants.classify(state, offer, TEST, preferences=False)
                 offer["decision"] = variants.classify(state, offer, TEST)
+                if (offer["source"]=="RockMods" and not offer.get("channel")
+                        and CONFIG["apps"].get(offer["pkg"],{}).get("requireEdition")
+                        and offer.get("manualEdition") and state.get("installedVariant")!=offer.get("variant")):
+                    for field in ("eligibility","decision"):
+                        if offer[field]=="Upgrade":offer[field]="Alternative"
                 if offer["decision"]=="Upgrade" and not releases.permits(state,offer):
                     offer["decision"]="Alternative"
             else:

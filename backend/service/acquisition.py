@@ -132,7 +132,7 @@ def browser(item, index, elapsed=0):
 def describe(item,job,seconds):
     """Presentation only. Reuse the browser selection or a recent exact release panel."""
     import listings
-    if not item.get("packageListed") or item.get("issue") in ("Different package","Different edition"):
+    if not item.get("packageListed") or item.get("issue")=="Different package":
         return None
     if not item.get("headline"):  # Older listing adapters
         return None
