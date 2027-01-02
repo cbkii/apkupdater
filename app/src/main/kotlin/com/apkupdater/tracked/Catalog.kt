@@ -82,13 +82,23 @@ class Tracked(context:Context) {
         prefs.edit().putString("checked:"+o.key,review.report.lineSequence().take(2).joinToString(" • "))
             .putLong("at:"+o.key,installed(o.pkg)?.lastUpdateTime ?: 0L).apply()
     }
-    fun markInstalled(r:Review)=synchronized(lock) {
-        val prior=rawCache()?:return@synchronized
-        val next=prior.copy(items=prior.items.map {
-            if(it.pkg==r.offer.pkg && it.revision==r.sha)it.copy(issue="Installed file") else it
-        })
-        prefs.edit().putString("catalog",gson.toJson(next)).apply()
-        Policies.changed()
+    // The catalogue lock can be held during a long server check. Never hold up
+    // installer confirmation, UI progress or the next package while waiting for it.
+    internal fun markInstalled(pkg:String,sha:String) {
+        syncScope.launch {
+            synchronized(lock) {
+                val prior=rawCache()
+                if (prior != null && prior.items.any { it.pkg==pkg && it.revision==sha }) {
+                    val next=prior.copy(items=prior.items.map {
+                        if(it.pkg==pkg && it.revision==sha)it.copy(issue="Installed file") else it
+                    })
+                    prefs.edit().putString("catalog",gson.toJson(next)).apply()
+                }
+                baseline(pkg,prior?.items.orEmpty())
+            }
+            Policies.changed()
+            scheduleSync()
+        }
     }
     fun pinned(pkg:String)=prefs.getBoolean("pin:$pkg",false)
     fun skipped(o:Offer)=o.revision in prefs.getStringSet("skips:"+o.pkg,emptySet()).orEmpty() || prefs.getBoolean("skip:${o.key}",false) || prefs.getBoolean("skip:${o.pkg}|${o.publisher}|${o.label}|${o.revision}",false)
@@ -233,9 +243,6 @@ class Tracked(context:Context) {
         prefs.edit().putString("syncToken",prefs.getString("conflict","")).remove("conflict").apply()
     }
     fun history(pkg:String)=prefs.getString("history:"+pkg,"").orEmpty().lines().filter {it.isNotBlank()}
-    fun rememberInstall(pkg:String,stamp:String) {
-        prefs.edit().putString("history:"+pkg,(listOf(stamp)+history(pkg)).distinct().take(8).joinToString("\n")).apply()
-    }
     private fun sync(spec:String,profiles:Set<String>,links:List<Follow>,eligible:Set<String>?,hello:JSONObject):String {
         val level=hello.optInt("smart")
         val proofs=hello.optJSONArray("compareInstalled")
@@ -246,7 +253,7 @@ class Tracked(context:Context) {
         val builds=mutableSetOf<String>()
         for(p in profiles+links.map {it.pkg}){
             val current=installed(p) ?: continue
-            confirmPending(p)
+            checkInstall(p)
             val chain=Policies.book.rules(p)
             val exclusive=chain.map { Channels.choice(it.exclusive) }.filter { it.isNotEmpty() }.distinct()
             val sources=if(exclusive.size>1 || eligible!=null && p !in eligible)emptyList() else Policies.sources(p).filter { if(p in profiles) it in feeds else it=="Direct asset" }

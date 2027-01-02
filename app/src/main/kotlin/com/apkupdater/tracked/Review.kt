@@ -80,30 +80,6 @@ fun Tracked.installedSigner(pkg:String):String=runCatching {
     app.packageManager.getPackageInfo(pkg,flags).signer()
 }.getOrDefault("")
 
-/** A successful activity return alone is not evidence of an install. */
-fun Tracked.confirmPending(pkg:String):Boolean {
-    val state=app.getSharedPreferences("tracked",0)
-    val key="pending:$pkg"
-    val update=state.getLong("$key:since",-1)
-    val current=installed(pkg) ?: return false
-    if(update<0 || current.lastUpdateTime==update)return false
-    val paths=current.applicationInfo ?: return false
-    val sha=state.getString(key,null) ?: return false
-    val hashes=state.getStringSet("$key:parts",emptySet()).orEmpty()
-    if(hashes.isEmpty()){
-        if(fileHash(File(paths.sourceDir))!=sha)return false
-    }else{
-        val files=listOf(paths.sourceDir)+paths.splitSourceDirs.orEmpty()
-        if(files.size<2 || files.any { fileHash(File(it)) !in hashes })return false
-    }
-    state.edit().putString("via:$sha",state.getString("$key:origin","")).remove("$key:origin").apply()
-    rememberInstall(pkg,"${System.currentTimeMillis()} $sha")
-    baseline(pkg,rawCache()?.items.orEmpty())
-    scheduleSync()
-    state.edit().remove(key).remove("$key:parts").remove("$key:since").apply()
-    return true
-}
-
 fun Tracked.review(o:Offer,progress:(Long)->Unit):Review {
     val folder=File(app.cacheDir,"reviewed").apply { mkdirs() }
     folder.listFiles()?.filter { System.currentTimeMillis()-it.lastModified()>86_400_000 }?.forEach { it.delete() }
@@ -310,7 +286,7 @@ fun Tracked.importFile(base:Offer?,uri:Uri):Review {
 }
 
 @Suppress("DEPRECATION")
-fun Tracked.installer(review:Review,via:String,standard:com.apkupdater.data.ui.AppUpdate?=null):Intent {
+internal fun Tracked.installer(review:Review,via:String,standard:com.apkupdater.data.ui.AppUpdate?=null):InstallerLaunch {
     val o=review.offer
     fun permitted()=if(standard==null)canSend(o) else standard.packageName==o.pkg && standard.reviewOffer==null && o.local && Policies.permits(standard)
     if(!review.result.handoff || !permitted())throw ImportError("Review source and tracking settings before installing.")
@@ -335,10 +311,5 @@ fun Tracked.installer(review:Review,via:String,standard:com.apkupdater.data.ui.A
         else -> throw ImportError("Choose an installer.")
     }
     check(permitted())
-    val key="pending:${o.pkg}"
-    check(app.getSharedPreferences("tracked",0).edit().putString(key,review.sha)
-        .putString("$key:origin",o.provider.takeIf{it.startsWith("tg:")}?:o.sourceTitle)
-        .putLong("$key:since",installed(o.pkg)?.lastUpdateTime ?: 0L)
-        .putStringSet("$key:parts",review.parts).commit())
-    return intent
+    return InstallerLaunch(intent, recordHandoff(review))
 }

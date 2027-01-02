@@ -149,7 +149,7 @@ fun MainScreen(mainViewModel: MainViewModel = koinViewModel(),incoming:android.n
 	// A composable, so it lives in the composition itself, not inside the effect above — the
 	// receiver it registers must be unregistered when this screen leaves, which is what its
 	// DisposableEffect does.
-	RefreshAppsOnPackageChanges(appsViewModel)
+	RefreshAppsOnPackageChanges(appsViewModel, updatesViewModel)
 
 	// Used to launch the install intent and get dismissal result
 	val installLog = koinInject<InstallLog>()
@@ -674,13 +674,21 @@ fun NavHost(
  * for every app in the batch — a thousand-package read per broadcast would be careless.
  */
 @Composable
-fun RefreshAppsOnPackageChanges(appsViewModel: AppsViewModel) {
+fun RefreshAppsOnPackageChanges(appsViewModel: AppsViewModel, updatesViewModel: UpdatesViewModel) {
+    // The activity may have missed package broadcasts while stopped or after process death.
+    androidx.lifecycle.compose.LifecycleResumeEffect(updatesViewModel) {
+        updatesViewModel.queue.reconcile()
+        onPauseOrDispose { }
+    }
 	val context = LocalContext.current
 	val scope = rememberCoroutineScope()
 	DisposableEffect(Unit) {
 		var pending: Job? = null
 		val receiver = object : BroadcastReceiver() {
 			override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_PACKAGE_ADDED || intent?.action == Intent.ACTION_PACKAGE_REPLACED) {
+                    intent.data?.schemeSpecificPart?.let { updatesViewModel.queue.reconcile(it) }
+                }
 				pending?.cancel()
 				pending = scope.launch {
 					delay(800)

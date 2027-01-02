@@ -51,6 +51,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
     var snapshot by remember { mutableStateOf(store.cache()) }
     var message by remember { mutableStateOf("") }
     var task by remember { mutableStateOf<Job?>(null) }
+    var observing by remember { mutableStateOf<InstallAttempt?>(null) }
     var review by remember { mutableStateOf<Review?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     var manualKey by androidx.compose.runtime.saveable.rememberSaveable {mutableStateOf<String?>(null)}
@@ -68,7 +69,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
         message=start
         val pending=scope.launch(start=CoroutineStart.LAZY) {
             try {block()}
-            catch(e:CancellationException){message="Cancelled"}
+            catch(e:CancellationException){message=if(observing!=null)"Check the installer for progress." else "Cancelled"}
             catch(_:PrivateSSH.Busy){message="${Policies.serverName} is busy. Retry after the current check."}
             catch(_:com.jcraft.jsch.JSchException){message="SSH failed. Check your network and pairing."}
             catch(e:ImportError){message=e.explanation}
@@ -122,24 +123,26 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
         runCatching{filePicker.launch(i)}.onFailure{message="No file picker available. Share the APK from Files."}
     }
     LaunchedEffect(incoming){if(incoming!=null)inspect(null,incoming)}
-    val handoff=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){
-        val active=review
-        if(active!=null)job("Checking installed file…"){
-            var found=false
-            repeat(4){
-                if(!found) {
-                    found=withContext(Dispatchers.IO){store.confirmPending(active.offer.pkg)}
-                    if(!found)delay(450)
-                }
-            }
-            if(found){
-                review=null
-                store.markInstalled(active);snapshot=store.cache();store.scheduleSync()
-                message="Installed file confirmed. Check to refresh."
-            }else message="Cancelled or installation unconfirmed. Check after the installer finishes."
-            revision++
-        }
+    val handoff=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        installerChanged()
     }
+    fun installedFile() {
+        review=null
+        observing=null
+        snapshot=store.cache()
+        message="Installed file confirmed."
+        revision++
+    }
+    // A slow external installer can finish after the active wait or a Stop waiting tap.
+    LaunchedEffect(epoch) {
+        if (selected.isNotEmpty()) snapshot = withContext(Dispatchers.IO) { store.cache() }
+    }
+    LaunchedEffect(epoch, observing, busy) {
+        val attempt = observing ?: return@LaunchedEffect
+        if (!busy && review?.offer?.pkg == attempt.pkg &&
+            prefs.getString("confirmed:${attempt.pkg}", null) == attempt.id) installedFile()
+    }
+    LaunchedEffect(review) { if (review == null) observing = null }
     val scroll=rememberScrollState()
     if(policy && selected.isNotEmpty()){
         SourceOrderDialog(setOf(selected),runCatching {context.packageManager.getApplicationLabel(
@@ -150,7 +153,9 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=12.dp)){
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.SpaceBetween) {
-            TextButton(onClick={back()}){Text(if(busy)"Stop" else "Back")}
+            TextButton(onClick={back()}) {
+                Text(if (busy && observing != null) "Stop waiting" else if (busy) "Stop" else "Back")
+            }
 
             if(selected.isNotEmpty() && review==null) TextButton(enabled=!busy,onClick={context.openAppInfo(selected)}){Text("App info")}
         }
@@ -207,9 +212,23 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
                     Button(enabled=!busy && via in choices,onClick={
                         job("Rechecking file and installer…"){
                             val target=withContext(Dispatchers.IO){store.installer(active,via)}
-                            message="Waiting for your decision"
-                            try{handoff.launch(target)}
-                            catch(_:android.content.ActivityNotFoundException){message="$via unavailable. Check app visibility or choose another installer."}
+                            try {
+                                handoff.launch(target.intent)
+                            } catch (_: RuntimeException) {
+                                withContext(Dispatchers.IO) { store.abandonLaunch(target.attempt) }
+                                message="$via unavailable. Check app visibility or choose another installer."
+                                return@job
+                            }
+                            observing=target.attempt
+                            message="Waiting for $via. Stopping the wait does not cancel installation."
+                            val pending=store.awaitConfirmation(listOf(target.attempt)) { _, result ->
+                                if (result==InstallState.CONFIRMED) installedFile()
+                                else {
+                                    observing=null
+                                    message="Installation not confirmed. Check the installed version."
+                                }
+                            }
+                            if (pending.isNotEmpty()) message="Still awaiting confirmation. Check $via before retrying."
                         }
                     }){Text("Open installer for review")}
                 }
