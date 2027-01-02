@@ -111,7 +111,8 @@ fun HomeScreen(
 	updatesViewModel: UpdatesViewModel,
 	searchViewModel: SearchViewModel,
 	onOpenUpdates: () -> Unit,
-	onOpenSourcesSettings: () -> Unit
+	onSchedule: () -> Unit,
+    onOpenSourcesSettings: () -> Unit
 ) = Column {
 	val query by searchViewModel.query.collectAsStateWithLifecycle()
 	val searching by searchViewModel.searching.collectAsStateWithLifecycle()
@@ -159,7 +160,8 @@ fun HomeScreen(
 					updatesViewModel.refresh(only = source)
 					onOpenUpdates()
 				},
-				onOpenUpdates = onOpenUpdates
+				onSchedule = onSchedule,
+                onOpenUpdates = onOpenUpdates
 			)
 		}
 	}
@@ -307,6 +309,7 @@ fun StartScreen(
 	sources: List<Source>,
 	onCheck: () -> Unit,
 	onCheckOnly: (Source) -> Unit,
+    onSchedule: () -> Unit,
 	onOpenUpdates: () -> Unit
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
 	val editing = viewModel.editingOrder.collectAsStateWithLifecycle().value && sources.size > 1
@@ -426,7 +429,9 @@ fun StartScreen(
                             var manage by remember { mutableStateOf(false) }
                             SourceActionChip(R.drawable.ic_custom_server,
                                 "Manage " + com.apkupdater.tracked.Policies.serverName, onClick = { manage = true })
-                            if (manage) com.apkupdater.tracked.SourceSheet(panel=com.apkupdater.tracked.Panel.SOURCES){ manage=false }
+                            if (manage) com.apkupdater.tracked.SourceSheet(panel=com.apkupdater.tracked.Panel.SOURCES,
+                                serverCheck={manage=false;onCheckOnly(com.apkupdater.data.ui.CustomServerSource)},
+                                schedule={manage=false;onSchedule()}){ manage=false }
                         }
                         // Play's and RuStore's own actions, in one quiet row under the grid, in the
 						// order their sources have.

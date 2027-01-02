@@ -3,7 +3,6 @@ package com.apkupdater.tracked
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.LinkProperties
 import java.net.Inet4Address
 
 internal object ServerRoute {
@@ -27,27 +26,51 @@ internal object ServerRoute {
         return host!=0L && host!=mask && (bits(ip) xor bits(device))<=mask
     }
 
-    // Check only at connection time. No SSID, location, network callback or VPN bypass.
+    data class Wifi(val device:String,val prefix:Int,val gateway:String){
+        val key get()=if(valid(gateway) && prefix in 8..30 && local(gateway,device,prefix,""))"$gateway/$prefix" else ""
+    }
+
+    fun matchesProfile(host:String,home:String):Boolean {
+        val gateway=home.substringBefore("/")
+        val prefix=home.substringAfter("/","").toIntOrNull()?:return false
+        return home=="$gateway/$prefix" && local(host,gateway,prefix,"") && local(gateway,host,prefix,"")
+    }
+
+    fun reason(host:String,expected:String,home:String,wifi:Wifi?):String?=when {
+        !valid(host)->"LAN is off"
+        wifi==null->"No eligible Wi-Fi route"
+        wifi.key.isBlank()->"Wi-Fi router unavailable"
+        home.isEmpty() && expected.isEmpty()->"Choose a home Wi-Fi network"
+        home.isNotBlank() && home!=wifi.key->"Different router or subnet"
+        expected.isNotBlank() && expected!=wifi.device->"Phone address differs from the paired server’s rule"
+        !local(host,wifi.device,wifi.prefix,expected)->"Server outside this Wi-Fi subnet"
+        else->null
+    }
+
+    // Read only the active Wi-Fi path at connection time. No SSID, location or VPN bypass.
     @Suppress("DEPRECATION")
-    fun wifiAddress(context:Context,host:String,expected:String):String? {
-        if(!valid(host))return null
+    fun wifi(context:Context):Wifi? {
         val cm=context.getSystemService(ConnectivityManager::class.java)?:return null
         val active=cm.activeNetwork?:return null
         val caps=cm.getNetworkCapabilities(active)?:return null
         if(!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
             caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR))return null
         val links=if(caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))cm.allNetworks.toList() else listOf(active)
-        for(link in links){
-            val wifi=cm.getNetworkCapabilities(link)?:continue
-            if(!wifi.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || wifi.hasTransport(NetworkCapabilities.TRANSPORT_VPN))continue
-            for(address in cm.getLinkProperties(link)?.linkAddresses.orEmpty()){
-                if(address.address !is Inet4Address)continue
-                val device=address.address.hostAddress?:continue
-                if(local(host,device,address.prefixLength,expected))return device
-            }
-        }
-        return null
+        return links.mapNotNull{link->
+            val wifi=cm.getNetworkCapabilities(link)?:return@mapNotNull null
+            if(!wifi.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                wifi.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                wifi.hasTransport(NetworkCapabilities.TRANSPORT_VPN))return@mapNotNull null
+            val props=cm.getLinkProperties(link)?:return@mapNotNull null
+            val gateway=props.routes.filter{it.isDefaultRoute}.mapNotNull{(it.gateway as? Inet4Address)?.hostAddress}
+                .distinct().singleOrNull()?:return@mapNotNull null
+            val address=props.linkAddresses.singleOrNull{it.address is Inet4Address && local(gateway,it.address.hostAddress.orEmpty(),it.prefixLength,"")}
+                ?:return@mapNotNull null
+            Wifi(address.address.hostAddress.orEmpty(),address.prefixLength,gateway)
+        }.singleOrNull()
     }
+
+    fun current(context:Context)=try{wifi(context)}catch(_:SecurityException){null}
 
     // Fallback ends at authentication. Never replay exec, sync or a partial file.
     fun <T> connect(overlay:String,lan:String,wifi:String?,open:(String,String?)->T):T {

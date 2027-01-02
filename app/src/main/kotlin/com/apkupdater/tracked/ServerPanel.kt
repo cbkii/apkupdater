@@ -3,6 +3,11 @@ package com.apkupdater.tracked
 import android.text.format.Formatter
 import android.util.Base64
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -24,11 +29,40 @@ internal fun limitCommand(rev:String,values:List<String>,caps:List<Int>):String?
 internal fun JSONArray.strings()=List(length()){getString(it)}
 internal fun JSONObject.rows(name:String)=getJSONArray(name).let{a->List(a.length()){a.getJSONObject(it)}}
 
-@Composable private fun Hint(text:String){
+@Composable internal fun Hint(text:String){
     Text(text,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-@Composable internal fun ServerPanel(store:Tracked,busy:Boolean,refresh:(String)->Unit) {
+internal enum class Area(val label:String) {
+    MAIN(""),NETWORK("Home Wi-Fi and routing"),CHANNELS("Telegram sources"),SUGGEST("Suggested channels"),
+    APPS("Apps and releases"),RESULTS("Server results"),POLICIES("All sources and policies"),
+    JOBS("Acquisition and scheduling"),LIMITS("Storage and browser limits"),PAIR("Pairing and name")
+}
+internal class ServerNav {
+    var area by mutableStateOf(Area.MAIN)
+    var selected by mutableStateOf("")
+    fun back():Boolean {
+        if(selected.isNotEmpty()){selected="";return true}
+        if(area==Area.MAIN)return false
+        area=Area.MAIN
+        return true
+    }
+}
+
+@Composable private fun Destination(title:String,detail:String,action:()->Unit){
+    Surface(onClick=action,modifier=Modifier.fillMaxWidth()){
+        Row(Modifier.padding(horizontal=6.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically){
+            Column(Modifier.weight(1f)){
+                Text(title,style=MaterialTheme.typography.titleMedium)
+                Hint(detail)
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null)
+        }
+    }
+    HorizontalDivider()
+}
+
+@Composable internal fun ServerPanel(store:Tracked,busy:Boolean,nav:ServerNav,check:(()->Unit)?,schedule:(()->Unit)?,refresh:(String)->Unit) {
     val scope=rememberCoroutineScope()
     var status by remember { mutableStateOf<JSONObject?>(null) }
     var running by remember { mutableStateOf<Job?>(null) }
@@ -39,30 +73,39 @@ internal fun JSONObject.rows(name:String)=getJSONArray(name).let{a->List(a.lengt
     var order by remember { mutableStateOf(false) }
     val epoch by Policies.epoch.collectAsState()
     val enabled=store.enabled
+    var confirmReplace by remember {mutableStateOf(false)}
     fun request(cmd:String){
         if(running!=null || !store.enabled || busy)return
         error="";synced=""
         val next=scope.launch(start=CoroutineStart.LAZY) {
             try{
-                val result=runInterruptible(Dispatchers.IO){store.manage(cmd)}
+                val result=runInterruptible(Dispatchers.IO){
+                    if(cmd=="rules")store.syncRules()
+                    store.manage(if(cmd=="rules")"manage2" else cmd)
+                }
                 if(result.optString("ack")=="conflict"){
                     error="Server settings changed elsewhere. Reload status before editing again."
                 }else{
                     status=result
-                    if(result.optString("ack")=="saved")synced="Saved on Debian"
+                    synced=when{
+                        cmd=="rules"->"Rules confirmed by Debian"
+                        result.optString("ack")=="saved"->"Saved on Debian"
+                        nav.area==Area.NETWORK->"Authenticated via "+store.lastRoute
+                        else->""
+                    }
                 }
             }catch(e:CancellationException){throw e}
             catch(_:PrivateSSH.Busy){error="Server busy. Reload when the check finishes."}
             catch(_:PrivateSSH.Unavailable){
                 error=if(cmd=="manage2")"Management unavailable. Check Debian service 3.1.16 or later."
                     else "Change unconfirmed. Reload status before retrying."
-            }catch(_:Exception){error="Status unavailable. Check the route and pairing, then reload."}
+            }catch(_:Exception){error=if(store.conflict)"Rules changed on Debian. Review All sources and policies." else "Status unavailable. Check the route and pairing, then reload."}
             finally{running=null}
         }
         running=next
         next.start()
     }
-    LaunchedEffect(enabled,busy){if(enabled && !busy)request("manage2")}
+    LaunchedEffect(enabled,busy,nav.area==Area.PAIR){if(enabled && !busy && nav.area!=Area.PAIR)request("manage2")}
     val ready=enabled && !busy && running==null
     val live=status
     val checked=store.cacheTime()
@@ -74,7 +117,42 @@ internal fun JSONObject.rows(name:String)=getJSONArray(name).let{a->List(a.lengt
     }
     val packages=remember(live,cache,epoch){(profiles.keys+store.followed().map{it.pkg}+
         cache?.items.orEmpty().map{it.pkg}).sorted()}
-    Surface(color=MaterialTheme.colorScheme.secondaryContainer,shape=MaterialTheme.shapes.medium){
+    val area=nav.area
+    if(area==Area.PAIR)return
+    val writable=ready && error.isEmpty()
+    val waiting=queue.count{it.optString("stage")!="cached"}
+    val header=if(area==Area.MAIN)Policies.serverName else area.label
+    Text(header,style=MaterialTheme.typography.headlineSmall)
+    if(!enabled){
+        Hint("Disabled. Existing rules and pairing are saved.")
+        Button(onClick={store.enabled=true}){Text("Enable server")}
+    }
+    if(running!=null){
+        Row(verticalAlignment=Alignment.CenterVertically){
+            LinearProgressIndicator(Modifier.weight(1f))
+            CancelWork("Cancel server request"){running?.cancel();error="Stopped waiting. Reload to confirm server state."}
+        }
+    }
+    if(error.isNotBlank()) {
+        Text(error,color=MaterialTheme.colorScheme.error)
+        Row{
+            TextButton(enabled=ready,onClick={request("manage2")}){Text("Retry status")}
+            if(area!=Area.NETWORK)TextButton(onClick={nav.area=Area.NETWORK}){Text("Check route")}
+        }
+    }
+    if(synced.isNotBlank() && area!=Area.MAIN)Text(synced,style=MaterialTheme.typography.labelLarge)
+    val mainScroll=rememberScrollState()
+    val listScroll=rememberScrollState()
+    val scroll=key(area,nav.selected){
+        when{
+            area==Area.MAIN->mainScroll
+            area==Area.APPS && nav.selected.isBlank()->listScroll
+            else->rememberScrollState()
+        }
+    }
+    Column(Modifier.fillMaxWidth().verticalScroll(scroll),verticalArrangement=Arrangement.spacedBy(6.dp)){
+    if(area==Area.MAIN){
+    Surface(color=MaterialTheme.colorScheme.surfaceContainer,shape=MaterialTheme.shapes.medium){
         Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Text(when{
                 !enabled->"Disabled in Sources"
@@ -86,34 +164,57 @@ internal fun JSONObject.rows(name:String)=getJSONArray(name).let{a->List(a.lengt
             if(live!=null)Text("Target · Android API "+live.getString("target").replace("/"," · "),style=MaterialTheme.typography.bodySmall)
             Text(if(checked>0)"Last acquisition · "+DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(checked))
                 else "No acquisition recorded",style=MaterialTheme.typography.bodySmall)
-            if(running!=null)LinearProgressIndicator(Modifier.fillMaxWidth())
-            if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
-            if(synced.isNotBlank())Text(synced)
             Row{
-                Button(enabled=ready,onClick={refresh("")}){Text("Check updates")}
+                Button(enabled=ready,onClick={if(check!=null)check() else refresh("")}){Text("Check updates")}
                 TextButton(enabled=ready,onClick={request("manage2")}){Text("Reload status")}
             }
         }
     }
-    val notification=error.ifEmpty{synced}
-    val context=store.app
-    LaunchedEffect(notification){if(notification.isNotEmpty())
-        android.widget.Toast.makeText(context,notification,android.widget.Toast.LENGTH_LONG).show()}
+    fun go(to:Area){
+        nav.area=to
+        synced=""
+    }
+    @Composable fun entry(to:Area,detail:String){Destination(to.label,detail){go(to)}}
+    val missing=if(running!=null)"Loading…" else "Needs a connection · tap for help"
+    entry(Area.NETWORK,if(store.homeLan.isBlank())"Tailscale only" else if(store.router.isNotBlank())"Home router saved · Tailscale fallback" else "Choose a home network")
+    entry(Area.CHANNELS,"${Channels.names.size} configured · switches and order")
+    entry(Area.SUGGEST,live?.optJSONArray("suggestions")?.let{"${it.length()} leads · review a pilot"}?:missing)
+    entry(Area.APPS,"${packages.size} apps · search names and releases")
+    entry(Area.RESULTS,if(live==null)missing else "${queue.size-waiting} cached · $waiting pending")
+    entry(Area.POLICIES,if(store.conflict)"Resolve a rule conflict" else "Priority, linked APKs and sync")
+    entry(Area.JOBS,"Schedule, Telegram budget and mirrors")
+    entry(Area.LIMITS,live?.let{Formatter.formatShortFileSize(store.app,it.getLong("free"))+" free · edit limits"}?:missing)
+    entry(Area.PAIR,"Rename, show public key or disconnect")
+    }
+    if(area==Area.NETWORK)HomeNetwork(store,ready,{request("manage2")},live)
+    if(area==Area.POLICIES){
     if(store.conflict)Text("Sync conflict · review source policies before checking.",color=MaterialTheme.colorScheme.error)
-    val writable=ready && error.isEmpty()
-    Section("Telegram sources · "+Channels.names.size){
+        Destination("Source priority","Reorder or enable sources across providers"){order=true}
+        Destination("Linked GitHub APKs","${store.followed().size} links · add or edit"){page=Panel.LINKS}
+        Destination("Group rules and exclusions","Manage, import or undo"){page=Panel.RULES}
+        Button(enabled=ready && !Policies.invalid,onClick={
+            if(store.conflict)confirmReplace=true else request("rules")
+        }){Text(if(store.conflict)"Resolve conflict" else "Sync rules now")}
+        if(confirmReplace)AlertDialog(onDismissRequest={confirmReplace=false},title={Text("Use this phone’s rules?")},
+            text={Text("Replace the server’s last synced rules with this phone’s choices. Review local policies first.")},
+            confirmButton={TextButton(onClick={confirmReplace=false;store.keepLocal();request("rules")}){Text("Use phone rules")}},
+            dismissButton={TextButton(onClick={confirmReplace=false}){Text("Cancel")}})
+    }
+    if(area==Area.CHANNELS){
         TelegramSources(store,live,writable,::request)
+        if(store.conflict || Policies.invalid)Destination("Review source policies","Resolve rule conflicts before sync"){nav.area=Area.POLICIES}
+        Destination("Suggested channels","Check for additional publisher leads"){nav.area=Area.SUGGEST}
+        Destination("All source priorities","Move channels relative to websites and developers"){order=true}
     }
-    Section("Suggested channels · "+(live?.optJSONArray("suggestions")?.length()?:0)){
-        PublisherSuggestions(store,live,writable,::request)
-    }
-    Section("Apps and releases · "+packages.size){
+    if(area==Area.SUGGEST)PublisherSuggestions(store,live,writable,::request)
+    if(area==Area.APPS){
         ServerApps(store,profiles,cache,packages,live?.getString("revision").orEmpty(),writable,::request,
-            {app=it;page=Panel.DETAILS},{if(ready)refresh(it)})
+            {app=it;page=Panel.DETAILS},{if(ready)refresh(it)},nav,{app=it;page=Panel.COMPARE})
     }
-    if(live!=null)Section("Server results · "+queue.count{it.optString("stage")=="cached"}+" cached"){
+    if(live!=null && area==Area.RESULTS){
         val now=System.currentTimeMillis()/1000
         var all by remember {mutableStateOf(false)}
+        if(queue.isEmpty())TextButton(enabled=ready,onClick={if(check!=null)check() else refresh("")}){Text("Check updates")}
         val pending=queue.filter{it.optString("stage")!="cached"}
         Hint("Last reported results for allowed sources. Queued work continues on a permitted check.")
         TextButton(onClick={all=!all}){Text(if(all)"Pending only" else "Show all · ${queue.size}")}
@@ -135,23 +236,25 @@ internal fun JSONObject.rows(name:String)=getJSONArray(name).let{a->List(a.lengt
                     else->"Listing only"
                 }
             }
-            Surface(onClick={app=pkg;page=Panel.DETAILS},modifier=Modifier.fillMaxWidth()){
-                Column(Modifier.padding(vertical=7.dp)){
+            Surface(onClick={app=pkg;page=Panel.COMPARE},modifier=Modifier.fillMaxWidth()){
+                Row(verticalAlignment=Alignment.CenterVertically){
+                Column(Modifier.weight(1f).padding(vertical=7.dp)){
                     Text("$title · $stage",style=MaterialTheme.typography.titleSmall)
                     Hint(Channels.names[src]?.display ?: displayName(src))
+                    cache?.items?.firstOrNull{it.pkg==pkg && it.provider==src}?.let{offer->
+                        Hint(listOf(offer.version,offer.displayEdition,offer.issue).filter(String::isNotBlank).joinToString(" · "))
+                    }
+                }
+                if(row.optString("stage")!="cached" && retry<=now)TextButton(enabled=ready,onClick={refresh(pkg)}){Text("Retry")}
+                else Text(if(retry>now)"Details" else "Compare",color=MaterialTheme.colorScheme.primary)
                 }
             }
+            HorizontalDivider()
         }
     }
-    Section("All sources and policies"){
-        TextButton(onClick={order=true}){Text("Edit priority and enabled sources")}
-
-        TextButton(onClick={page=Panel.LINKS}){Text("Linked GitHub APKs · "+store.followed().size)}
-        TextButton(onClick={page=Panel.RULES}){Text("Group rules and exclusions")}
-        Hint("Per-app settings are in Apps and releases. Channel access stays on Debian.")
-    }
-    Section("Acquisition and scheduling"){
-        TextButton(onClick={page=Panel.SCHEDULE}){Text("Scheduled checks and refresh behaviour")}
+    if(area==Area.JOBS){
+        Destination("Acquisition preferences","Include server checks · refresh before download"){page=Panel.SCHEDULE}
+        if(schedule!=null)Destination("Android update schedule","Open Update Checks to set timing",schedule)
         live?.let {
             val s=it.getJSONObject("lastCheck")
             if(s.has("durationMs")){
@@ -172,8 +275,13 @@ internal fun JSONObject.rows(name:String)=getJSONArray(name).let{a->List(a.lengt
         }
         cache?.problems.orEmpty().distinct().forEach{Text(Channels.notice(it))}
     }
-    if(live!=null)Section("Storage and browser limits"){
+    if(live!=null && area==Area.LIMITS){
         ServerLimits(live,store,writable,::request)
+    }
+    if(live==null && running==null && area in listOf(Area.LIMITS,Area.RESULTS,Area.SUGGEST)){
+        Destination("Connection settings","Check the server address and home network"){nav.area=Area.NETWORK}
+    }
+    Spacer(Modifier.height(20.dp))
     }
     if(order)SourceOrderDialog(emptySet(),""){order=false}
     page?.let{SourceSheet(selected=app,panel=it){page=null;app=""}}
@@ -205,16 +313,18 @@ internal fun JSONObject.rows(name:String)=getJSONArray(name).let{a->List(a.lengt
 
 @Composable private fun ServerApps(store:Tracked,profiles:Map<String,JSONObject>,cache:Snapshot?,
         packages:List<String>,revision:String,ready:Boolean,submit:(String)->Unit,
-        details:(String)->Unit,refresh:(String)->Unit){
+        details:(String)->Unit,refresh:(String)->Unit,nav:ServerNav,compare:(String)->Unit){
     val pm=store.app.packageManager
     var query by remember {mutableStateOf("")}
-    var selected by remember {mutableStateOf("")}
+    var selected by nav::selected
     val apps=remember(packages){packages.map{pkg->pkg to runCatching{
         pm.getApplicationLabel(pm.getApplicationInfo(pkg,0)).toString()
     }.getOrDefault(pkg)}.sortedBy{it.second.lowercase()}}
     OutlinedTextField(query,{query=it;selected=""},label={Text("Find an app or package")},singleLine=true,modifier=Modifier.fillMaxWidth())
     if(selected.isBlank()){
-        apps.filter{it.first.contains(query,true)||it.second.contains(query,true)}.forEach{(pkg,title)->
+        val matches=apps.filter{it.first.contains(query,true)||it.second.contains(query,true)}
+        if(matches.isEmpty())Hint(if(query.isBlank())"No server apps loaded. Check the connection or add a linked APK." else "No matching apps. Try another name or package.")
+        matches.forEach{(pkg,title)->
             val rows=cache?.items.orEmpty().filter{it.pkg==pkg && it.stage!="empty"}
             Surface(onClick={selected=pkg},modifier=Modifier.fillMaxWidth()){
                 Column(Modifier.padding(vertical=8.dp)){
@@ -223,7 +333,7 @@ internal fun JSONObject.rows(name:String)=getJSONArray(name).let{a->List(a.lengt
                         Policies.ignored(pkg)->"Ignored"
                         !Policies.active(pkg)->"Paused"
                         rows.isEmpty()->"No matching release in cache"
-                        else->"${rows.size} listings · ${rows.count{it.actionable}} with download routes"
+                        else->"${rows.size} releases · ${rows.count{it.actionable}} ready to review"
                     })
                 }
             }
@@ -238,7 +348,10 @@ internal fun JSONObject.rows(name:String)=getJSONArray(name).let{a->List(a.lengt
             TextButton(onClick={details(pkg)}){Text("App settings")}
             TextButton(enabled=ready && Policies.active(pkg) && pkg in Policies.following,onClick={refresh(pkg)}){Text("Check app")}
         }
-        store.ranked(cache?.items.orEmpty().filter{it.pkg==pkg}).forEach{o->
+        if(pkg !in Policies.following || !Policies.active(pkg))Hint("Open App settings to track or resume this app first.")
+        val releases=store.ranked(cache?.items.orEmpty().filter{it.pkg==pkg})
+        if(releases.isNotEmpty())Button(onClick={compare(pkg)}){Text("Compare and download · ${releases.size}")}
+        releases.forEach{o->
             Text(listOf(o.sourceTitle,o.version,o.displayEdition).filter{it.isNotBlank()}.distinct().joinToString(" · "))
             Hint(o.releaseDetails)
             if(o.issue.isNotBlank())Hint(o.issue)
@@ -251,7 +364,7 @@ internal fun JSONObject.rows(name:String)=getJSONArray(name).let{a->List(a.lengt
                 Text("Telegram search names",style=MaterialTheme.typography.titleSmall)
                 Hint(terms.joinToString(" · "))
                 val old=profile.getJSONArray("extra").strings()
-                var raw by remember(old){mutableStateOf(old.joinToString(", "))}
+                var raw by remember(pkg,old){mutableStateOf(old.joinToString(", "))}
                 val extra=raw.split(',').map{it.trim()}.filter{it.isNotEmpty()}.distinct()
                 val valid=extra.size<=6 && extra.all{it.length in 3..48 && it.count(Char::isLetterOrDigit)>=3 &&
                     it.all{c->c.isLetterOrDigit() || c in "_ .+()&'-"}}

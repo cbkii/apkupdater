@@ -43,13 +43,21 @@ class Tracked(context:Context) {
         set(v) { prefs.edit().putString("server",v).apply(); Policies.storeChanges(false) }
     val homeLan get()=prefs.getString("homeLan",null)?:prefs.getString("lanHint","").orEmpty()
     val homeClient get()=prefs.getString("lanClient","").orEmpty()
+    val router get()=prefs.getString("homeRouter","").orEmpty()
+    val defaultLan get()=prefs.getString("lanHint","").orEmpty()
     val lastRoute get()=prefs.getString("lastRoute","").orEmpty()
     fun connectedVia(route:String){
         if(lastRoute!=route)prefs.edit().putString("lastRoute",route).apply()
     }
-    fun setLan(value:String?){
+    fun setLan(value:String?,network:String=""){
         require(value.isNullOrEmpty() || ServerRoute.valid(value))
-        prefs.edit().putString("homeLan",value).apply()
+        require(network.isEmpty() || (ServerRoute.valid(network.substringBefore("/")) &&
+            (network.substringAfter("/").toIntOrNull()?:0) in 8..30))
+        check(prefs.edit().putString("homeLan",value).putString("homeRouter",network).commit())
+    }
+    internal fun rememberHome(host:String,wifi:ServerRoute.Wifi){
+        if(homeLan==host && router.isEmpty() && homeClient==wifi.device && wifi.key.isNotBlank())
+            prefs.edit().putString("homeRouter",wifi.key).apply()
     }
     fun followed()=gson.fromJson(prefs.getString("links","[]"),Array<Follow>::class.java).toList()
     fun follow(links:List<Follow>) {
@@ -114,7 +122,7 @@ class Tracked(context:Context) {
     }
     fun forgetServer(){
         PrivateSSH.forget()
-        prefs.edit().remove("homeLan").remove("lanHint").remove("lanClient").remove("lastRoute")
+        prefs.edit().remove("homeLan").remove("homeRouter").remove("lanHint").remove("lanClient").remove("lastRoute")
             .remove("syncDigest").remove("syncedBuilds").remove("lastWork").remove("limits").remove("brief3").remove("server").remove("catalog").remove("syncToken").remove("conflict").apply()
         Policies.storeChanges()
     }
@@ -168,6 +176,7 @@ class Tracked(context:Context) {
     internal fun manage(command:String):JSONObject {
         val spec=server
         check(enabled && spec.isNotBlank())
+        if(command=="manage2" && !prefs.contains("lanHint")) handshake(spec)
         val result=request(spec,command)
         check(spec==server && enabled)
         if(command=="manage2" || command.startsWith("pilot2 ")) synchronized(lock){
@@ -335,6 +344,15 @@ class Tracked(context:Context) {
         Policies.changed()
         scheduleSync()
     }
+    fun syncRules()=synchronized(lock){
+        check(enabled && server.isNotBlank() && !Policies.invalid && !conflict)
+        val spec=server
+        val capabilities=handshake(spec).also{directory(it)}
+        val profiles=capabilities.getJSONArray("packages")
+        val packages=(0 until profiles.length()).map{profiles.getString(it)}.toSet()
+        Policies.protect(packages)
+        sync(spec,packages,followed(),null,capabilities)
+    }
     // A short coalesced policy write. No catalogue check or acquisition.
     fun scheduleSync(){
         if(!enabled || server.isBlank())return
@@ -343,14 +361,7 @@ class Tracked(context:Context) {
             kotlinx.coroutines.delay(650)
             synchronized(lock){
                 if(syncGeneration.get()!=generation || !enabled || server.isBlank() || conflict || Policies.invalid)return@synchronized
-                runCatching {
-                    val spec=server
-                    val capabilities=handshake(spec).also{directory(it)}
-                    val profiles=capabilities.getJSONArray("packages")
-                    val packages=(0 until profiles.length()).map{profiles.getString(it)}.toSet()
-                    Policies.protect(packages)
-                    sync(spec,packages,followed(),null,capabilities)
-                }.onFailure { android.util.Log.i("APKUpdater","Rules pending next check") }
+                runCatching {syncRules()}.onFailure { android.util.Log.i("APKUpdater","Rules pending next check") }
             }
         }
     }

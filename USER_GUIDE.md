@@ -1,20 +1,20 @@
-# APKUpdater · Preview 18
+# APKUpdater · Preview 19
 
-Install the signed **APKUpdater-Tracked-preview18.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
+Install the signed **APKUpdater-Tracked-preview19.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
 
 ## Manage the Debian companion from your phone
 
 The **Custom Server** tile checks for releases. The **Manage Custom Server** button below the Home tiles opens the controls. You can also use **Settings → Sources → Manage Custom Server**. If you renamed the source, look for your chosen name.
 
-**Reload status** contacts the paired service without searching providers. It reports the service version, route and Android target. **Check updates** starts a permitted acquisition. Open **Updates** to install eligible releases or compare alternatives from **Apps**.
+**Reload status** contacts the paired service without searching providers. It reports the service version, route and Android target. **Check updates** opens **Updates** and starts the same check as the server tile. Use the back arrow to move up one level inside management.
 
 - **Apps and releases** lets you search by name or package. Pick an app to see its mappings, check it individually or open its usual app settings. Add extra Telegram names only for an existing mapping. Separate names with commas. Clear the field and save to revert. Changes affect subsequent permitted checks on this service account.
-- **Server results** lists pending work first. Show all to see cached results too. Tap a row for the app controls. An available file may be an older version or an alternative.
-- **Telegram sources** lets you switch and reorder individual channels by stable ID. Tap **Save channels**. Other providers keep their slots. Per-app restrictions still apply. **All sources and policies** changes priority across provider types and opens subscriptions and group rules.
-- **Suggested channels** distinguishes private leads from actual forwarded releases. App coverage gaps mean a missing cached file, not proof that a publisher has a better one. Dismiss or restore locally. **Test with** chooses a tracked app. **Review pilot** shows the exact scope before approval. Only host-reviewed leads qualify. One pilot at a time, one app only. **Stop pilot** under Telegram sources removes it. No channel is joined. New channel approvals never change your installed variant or authorise installation.
-- **Acquisition and scheduling** shows the last job, Telegram usage or cooldown, and observed mirror results. Scheduled participation follows the existing Android scheduler.
+- **Server results** lists pending work first. Show all to see cached results too. Use **Retry** when available, or tap the row to compare releases. An available file may be an older version or an alternative.
+- **Telegram sources** lets you switch and reorder individual channels by stable ID. Tap **Save channels** after editing. **Confirm sync** asks the paired service to confirm the saved rules without running acquisition. Other providers keep their slots. Per-app restrictions still apply. **All sources and policies** changes priority across provider types and opens subscriptions and group rules.
+- **Suggested channels** distinguishes private leads from actual forwarded releases. App coverage gaps mean a missing cached file, not proof that a publisher has a better one. Dismiss or restore locally. Choose a tracked app from the drop-down. **Review pilot** shows the exact scope before approval. Only host-reviewed leads qualify. One pilot at a time, one app only. **Stop pilot** under Telegram sources removes it. No channel is joined. New channel approvals never change your installed variant or authorise installation.
+- **Acquisition and scheduling** shows the last job, Telegram usage or cooldown, and observed mirror results. Choose **Acquisition preferences** for participation and **Android update schedule** for timing.
 - **Storage and browser limits** sets tighter host limits for all paired clients. Tap **Use server defaults**, then **Save limits** to reset them. If another client makes an edit, reload and review the current settings before saving again.
-- **Connection, LAN and pairing** contains route overrides, connection testing and key management. Keep existing pairing on upgrade.
+- **Home Wi-Fi and routing** controls network selection. **Pairing and name** manages the public key and tile name. Keep existing pairing on upgrade.
 
 Management needs companion 3.1.16 or later. Initial host installation, account login and authorisation of new providers remain server tasks. No root grant is needed for these controls.
 
@@ -46,7 +46,7 @@ The last successful snapshot stays in private, backup-excluded device storage. T
 
 **Home → Check → Updates → Update All** prepares eligible apps. The number counts apps once, even when multiple providers have releases. For one app use **Update**. **Compare** shows edition details, including lower versions and manual alternatives. Open the card menu to skip a release. **Arrange home tiles** changes layout only. A long-running check shows elapsed time and a square stop icon. You can switch tabs while it runs.
 
-The paired server can return a completed response once more after an interrupted transfer. This reads the original result without repeating the acquisition. If unavailable, check **Settings → Sources → Manage Custom Server → Connection, LAN and pairing → Test connection**. Expand **Acquisition and scheduling** for the last job. A deferred check means that a source still needs checking. Open the relevant app and use **Refresh releases**.
+The paired server can return a completed response once more after an interrupted transfer. This reads the original result without repeating the acquisition. If unavailable, check **Settings → Sources → Manage Custom Server → Home Wi-Fi and routing → Test connection**. Expand **Acquisition and scheduling** for the last job. A deferred check means that a source still needs checking. Open the relevant app and use **Refresh releases**.
 
 **Apps** opens with the complete installed list. A tinted row with an open eye is tracked. Tap the crossed-out eye to start tracking or the open eye to ignore. Ignoring keeps its source preferences. New installs start ignored. The first upgrade carries over saved private subscriptions and profiles, explicit app rules, watched or linked repositories and previous APKUpdater install records. Earlier explicit ignores take precedence. Simply having appeared in an old update check does not establish an opt-in. Review the Tracked filter after upgrading.
 
@@ -85,7 +85,7 @@ Choose a different installer per app when needed. Update All prepares up to thre
 ## Settings
 
 - **Sources → Source priority** sets the global order and provider switches. Turning on a globally disabled provider from an app requires confirmation and can enable it for other tracked apps whose policies allow it. Cancelling leaves it off. An exclusive edition needs confirmation before it is cleared.
-- **Sources → Custom Server** controls the optional private repository. **Manage Custom Server → Connection, LAN and pairing** contains the connection check, Home LAN and **Server display name**. Clear it and save to restore **Custom Server**. Renaming preserves pairing, source order, policies and subscriptions. See the [Debian guide](backend/README.md) for initial setup. The client requires a pinned Tailscale server.
+- **Sources → Custom Server** controls the optional private repository. **Manage Custom Server → Pairing and name** contains **Server display name**. Clear it and save to restore **Custom Server**. Renaming preserves pairing, source order, policies and subscriptions. See the [Debian guide](backend/README.md) for initial setup. The client requires a pinned Tailscale server.
 - **Update Checks → Custom Server checks** controls participation in the existing schedule. The phone starts no extra polling service. **Refresh before download** is off by default. Turn it on to refresh selected listings before transfer. A failed or stale transfer can trigger a targeted recovery check even when the switch is off. A changed file may require a fresh selection.
 - **Installation → Default APK installer** sets the default for eligible APKs. App overrides take priority. Native sources that cannot hand a file to the selected installer retain the original Android, root or Shizuku path. Splits require a capable installer.
 - **Backup and tools → Source policies** manages named groups, individual overrides, bulk editing, private import/export and undo. Select groups and review conflicts before applying. Merge preserves unrelated entries. Replace removes omitted rules. HMA templates provide membership only. Uninstalled entries remain dormant.
@@ -114,9 +114,11 @@ For export, select a single app and use **Export pack**. The default shares prio
 
 ### Home Wi-Fi and mobile data
 
-In **Settings → Sources → Manage Custom Server → Connection, LAN and pairing**, tap **Test connection** once over Tailscale to learn the paired server’s defaults. Under **Home LAN · server IPv4**, enter the server’s private address and tap **Save LAN** to override the default. A saved blank field means Tailscale only. **Use server default** removes the override.
+1. Open **Home → Manage Custom Server → Home Wi-Fi and routing**. Turn on **Prefer LAN at home** and check the server’s private IPv4. **Load server default** uses the last suggested address from the paired host.
+2. Connect to your home Wi-Fi and tap **Use current Wi-Fi**. You can also enter your router address and prefix manually, for example `192.168.1.1/24`. This is the router, not the server. If the host restricts the phone address, reserve that address in your router.
+3. Tap **Save and test**. **Test connection** checks the current settings without starting acquisition. Check the authenticated route. Turn off the switch and save to use only Tailscale.
 
-On matching Wi-Fi, test again and look for **Authenticated · Home LAN**. Mobile data, an unknown route or a failed LAN connection before the command starts uses the paired Tailscale address. Both routes check the same SSH host key. If a transfer breaks, retry from the card. No second pairing is needed. Check the server’s allowed client address if a home test keeps using Tailscale.
+The app matches the router address and prefix on an active Wi-Fi network. It checks the phone address if required and the server must be on that subnet. An existing host with a specific phone address can remember the router after successful LAN authentication. No location permission is needed. Router addresses can repeat on other networks, so both routes verify the same paired SSH identity. Mobile data, ambiguous routes, a mismatch or an early LAN connection failure use Tailscale. An interrupted command or transfer is never replayed on another route. Retry it explicitly.
 
 ### GitHub assets
 

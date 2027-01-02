@@ -42,7 +42,8 @@ internal fun reorderChannels(full:List<String>,channels:List<String>):List<Strin
                 runCatching{Policies.save(updated)}.onSuccess{saved="Saved on phone · sync requested"}
                     .onFailure{saved="Save failed. Check source policies."}
             }){Text("Save channels")}
-            TextButton(enabled=changed,onClick={order=ids;off=original;saved=""}){Text("Reset edits")}
+            if(changed)TextButton(onClick={order=ids;off=original;saved=""}){Text("Reset edits")}
+            else TextButton(enabled=ready && !store.conflict && !Policies.invalid,onClick={saved="";submit("rules")}){Text("Confirm sync")}
         }
         if(saved.isNotBlank())Text(saved,style=small)
         val mapped=live?.rows("profiles")?.filter{it.getJSONArray("terms").length()>0}?.map{it.getString("pkg")}.orEmpty()
@@ -58,7 +59,7 @@ internal fun reorderChannels(full:List<String>,channels:List<String>):List<Strin
         Text("Pilot · "+pilot.getString("pkg"))
         TextButton(enabled=ready,onClick={submit("pilot2 "+live.getString("revision")+" 0 stop")}){Text("Stop pilot")}
     }
-    Text("Open All sources and policies to move channels relative to websites and developer releases.",style=small)
+
 }
 
 @Composable internal fun PublisherSuggestions(store:Tracked,live:JSONObject?,ready:Boolean,submit:(String)->Unit) {
@@ -111,17 +112,18 @@ internal fun reorderChannels(full:List<String>,channels:List<String>):List<Strin
                     else if(targets.isNotEmpty())Text("Suggested checks · "+targets.joinToString{titles[it]?:it},style=small)
                     if(!known)Text("Publisher reference only · requires host review",style=small)
                     if(active==id)Text("Active pilot",color=MaterialTheme.colorScheme.primary)
+                    if(known && active.isBlank() && options.isEmpty())Text("Track an app with Telegram search names to review a pilot.",style=small)
                     if(known && active.isBlank() && id !in hidden && options.isNotEmpty()){
                         Box{
-                            OutlinedButton(onClick={pick=true}){Text(if(pkg.isBlank())"Choose a tracked app" else "Test with "+titles[pkg])}
+                            OutlinedButton(onClick={pick=true}){Text(if(pkg.isBlank())"Choose a tracked app" else "App · "+titles[pkg]+" ▾")}
                             DropdownMenu(expanded=pick,onDismissRequest={pick=false}){
                                 options.forEach{p->DropdownMenuItem(text={Text(titles[p]?:p)},onClick={pkg=p;pick=false})}
                             }
                         }
                     }
                     Row{
-                        if(known && active.isBlank() && id !in hidden && pkg.isNotEmpty())
-                            TextButton(enabled=ready,onClick={confirm=true}){Text("Review pilot")}
+                        if(known && active.isBlank() && id !in hidden && options.isNotEmpty())
+                            Button(enabled=ready && pkg.isNotEmpty(),onClick={confirm=true}){Text("Review pilot")}
                         if(active!=id)TextButton(onClick={update(if(id in hidden)hidden-id else hidden+id)}){
                             Text(if(id in hidden)"Restore" else "Dismiss")
                         }

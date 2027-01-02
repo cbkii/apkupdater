@@ -28,22 +28,23 @@ import java.util.Date
 
 enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COMPARE, DEVICE }
 
-@Composable fun SourceSheet(selected:String="", panel:Panel=Panel.DETAILS, incoming:Uri?=null, find:(()->Unit)?=null, close:()->Unit) {
+@Composable fun SourceSheet(selected:String="", panel:Panel=Panel.DETAILS, incoming:Uri?=null, find:(()->Unit)?=null, serverCheck:(()->Unit)?=null, schedule:(()->Unit)?=null, close:()->Unit) {
     val context=LocalContext.current
     androidx.compose.ui.window.Dialog(onDismissRequest=close,
         properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
         Surface(Modifier.fillMaxSize()) {
-            Details(remember { Tracked(context) },selected,panel,incoming,find,close)
+            Details(remember { Tracked(context) },selected,panel,incoming,find,serverCheck,schedule,close)
         }
     }
 }
 
-@Composable private fun Details(store:Tracked,selected:String,panel:Panel,incoming:Uri?,find:(()->Unit)?,close:()->Unit) {
+@Composable private fun Details(store:Tracked,selected:String,panel:Panel,incoming:Uri?,find:(()->Unit)?,serverCheck:(()->Unit)?,schedule:(()->Unit)?,close:()->Unit) {
 
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
 
     val config=panel==Panel.SOURCES
+    val nav=remember{ServerNav()}
     val epoch by Policies.epoch.collectAsState()
     val showLinks=panel==Panel.LINKS
     var policy by remember {mutableStateOf(panel==Panel.RULES)}
@@ -95,6 +96,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
     fun back(){
         when{
             task!=null -> return
+            config && nav.back() -> message=""
             review!=null -> review=null
 
             policy && panel!=Panel.RULES -> policy=false
@@ -266,7 +268,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
             }
         }else if(config){
 
-            Sources(store,busy,{refresh(it)}) {snapshot=store.cache();message=it;revision++}
+            Sources(store,busy,nav,serverCheck,schedule,{refresh(it)}) {snapshot=store.cache();message=it;revision++}
         }else{
             val pkg=selected
             val snap=snapshot
@@ -396,56 +398,21 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
     }
 }
 
-@Composable private fun Sources(store:Tracked,busy:Boolean,refresh:(String)->Unit,changed:(String)->Unit) {
+@Composable private fun Sources(store:Tracked,busy:Boolean,nav:ServerNav,check:(()->Unit)?,schedule:(()->Unit)?,refresh:(String)->Unit,changed:(String)->Unit) {
     val clipboard=LocalClipboardManager.current
     var server by remember {mutableStateOf("")}
     var connected by remember {mutableStateOf(store.server.isNotBlank())}
     var publicKey by remember {mutableStateOf("")}
     val scope=rememberCoroutineScope()
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-
-            Text(Policies.serverName,style=MaterialTheme.typography.headlineSmall)
-            var connection by remember {mutableStateOf(false)}
-            if(connected){
-                ServerPanel(store,busy,refresh)
-                HorizontalDivider()
-                TextButton(onClick={connection=!connection}){
-                    Text(if(connection)"Hide connection settings" else "Connection, LAN and pairing")
-                }
-            }
-            if(!connected || connection){
+    if(connected)ServerPanel(store,busy,nav,check,schedule,refresh)
+    if(!connected || nav.area==Area.PAIR){
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(if(connected)"Pairing and name" else "Set up Custom Server",style=MaterialTheme.typography.headlineSmall)
             var label by remember {mutableStateOf(Policies.serverName)}
             Text(if(connected) "Paired" else "Optional Debian companion server",style=MaterialTheme.typography.titleMedium)
             OutlinedTextField(label,{label=it.take(30)},label={Text("Server display name")},singleLine=true,modifier=Modifier.fillMaxWidth())
             TextButton(onClick={changed(if(Policies.rename(label))"Display name saved" else "Choose another name")}){Text("Save name")}
-            var route by remember {mutableStateOf(store.lastRoute)}
-            var address by remember {mutableStateOf(store.homeLan)}
-            var editing by remember {mutableStateOf(false)}
-            if(connected){
-                val valid=address.isBlank() || ServerRoute.valid(address.trim())
-                OutlinedTextField(address,{address=it.take(32);editing=true},
-                    label={Text("Home LAN · server IPv4")},singleLine=true,isError=!valid,
-                    supportingText={Text(if(valid)"Wi-Fi first on the home subnet. Blank uses Tailscale only."
-                        else "Enter a private IPv4 address without a port.")},modifier=Modifier.fillMaxWidth())
-                Row{
-                    TextButton(enabled=!busy && valid && editing,onClick={
-                        store.setLan(address.trim());editing=false;changed("Route saved. Test connection to verify.")
-                    }){Text("Save LAN")}
-                    TextButton(enabled=!busy,onClick={
-                        store.setLan(null);address=store.homeLan;editing=false;changed("Using the paired server’s default")
-                    }){Text("Use server default")}
-                }
-                if(route.isNotBlank())Text("Last connection · $route",style=MaterialTheme.typography.bodySmall)
-            }
-            TextButton(enabled=connected && !busy && !editing,onClick={
-                scope.launch {
-                    changed("Testing connection…")
-                    val ok=withContext(Dispatchers.IO){runCatching {store.ping()}.getOrDefault(false)}
-                    if(!editing)address=store.homeLan
-                    route=store.lastRoute
-                    changed(if(ok)"Authenticated · $route · protocol 2" else "Connection failed. Check pairing and network.")
-                }
-            }){Text("Test connection")}
+            if(connected)TextButton(onClick={nav.area=Area.NETWORK}){Text("Test connection and set home Wi-Fi")}
         Text("When paired, Check sends managed package versions, public signing fingerprints, source choices, tracked GitHub links and review history to your server. The phone keeps its own private key.")
         if(!connected)OutlinedTextField(server,{server=it},label={Text("Server pairing code")},modifier=Modifier.fillMaxWidth(),maxLines=3)
         Button(enabled=!busy,onClick={
@@ -456,8 +423,8 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
                     withContext(Dispatchers.IO){PrivateSSH.publicKey()}
                 }.onSuccess {
                     publicKey=it
-                    if(!connected) { store.server=pair;store.clearCatalog();connected=true;store.enabled=true }
-                    changed("Approve this public key on your server, then tap Check.")
+                    if(!connected) { nav.area=Area.PAIR;store.server=pair;store.clearCatalog();connected=true;store.enabled=true }
+                    changed("Copy the public key, approve it on Debian, then test the connection.")
                 }.onFailure {changed("Check pairing code and Android Keystore.")}
             }
         }){Text(if(connected)"Show app public key" else "Set up pairing")}
@@ -469,12 +436,12 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
         if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Remove pairing?")},
             text={Text("This deletes this app’s key. Reconnecting will require approving a new key. Source exclusions stay on this phone.")},
             confirmButton={TextButton(onClick={
-                store.forgetServer();server="";publicKey="";connected=false;confirm=false
+                store.forgetServer();server="";publicKey="";connected=false;nav.area=Area.MAIN;confirm=false
                 changed("Local pairing removed. Revoke the key on your server.")
             }){Text("Remove pairing")}},
             dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
-            }
             Spacer(Modifier.height(16.dp))
+        }
     }
 }
 

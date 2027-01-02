@@ -644,14 +644,21 @@ fun NavHost(
 			searchViewModel,
 			onOpenUpdates = { mainViewModel.navigateTo(navController, Screen.Updates.route) },
 			// Home's ⋮ → "Sources settings": straight to the page that switches them.
-			onOpenSourcesSettings = {
+			onSchedule = {
+                settingsViewModel.setUpdates()
+                mainViewModel.navigateTo(navController, Screen.Settings.route)
+            },
+            onOpenSourcesSettings = {
 				settingsViewModel.setSources()
 				mainViewModel.navigateTo(navController, Screen.Settings.route)
 			}
 		)
 	}
 	composable(Screen.Updates.route) { UpdatesScreen(updatesViewModel, onRefresh) }
-	composable(Screen.Settings.route) { SettingsScreen(settingsViewModel) }
+	composable(Screen.Settings.route) { SettingsScreen(settingsViewModel,serverCheck={
+        updatesViewModel.refresh(only=com.apkupdater.data.ui.CustomServerSource)
+        mainViewModel.navigateTo(navController, Screen.Updates.route)
+    }) }
 }
 
 /**

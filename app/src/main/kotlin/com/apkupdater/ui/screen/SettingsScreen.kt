@@ -136,7 +136,7 @@ import java.util.Calendar
 
 
 @Composable
-fun SettingsScreen(viewModel: SettingsViewModel = koinViewModel()) = Column {
+fun SettingsScreen(viewModel: SettingsViewModel = koinViewModel(),serverCheck:(()->Unit)?=null) = Column {
 	val state = viewModel.state.collectAsStateWithLifecycle().value
 	// In a sub-screen (About / Custom repos), the system back gesture should
 	// return to the main settings list, not pop the whole tab.
@@ -150,7 +150,7 @@ fun SettingsScreen(viewModel: SettingsViewModel = koinViewModel()) = Column {
 		}
 		SettingsUiState.Sources -> {
 			SubSettingsTopBar(stringResource(R.string.settings_sources), viewModel)
-			SourcesSettings(viewModel)
+			SourcesSettings(viewModel,serverCheck)
 		}
 		SettingsUiState.Updates -> {
 			SubSettingsTopBar(stringResource(R.string.settings_updates), viewModel)
@@ -300,7 +300,7 @@ fun Settings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = Padding
 }
 
 @Composable
-fun SourcesSettings(viewModel: SettingsViewModel) {
+fun SourcesSettings(viewModel: SettingsViewModel,serverCheck:(()->Unit)?=null) {
     var editor by remember { mutableStateOf(false) }
     if(editor)com.apkupdater.tracked.SourceOrderDialog(emptySet(),""){editor=false}
     val epoch=com.apkupdater.tracked.Policies.epoch.collectAsStateWithLifecycle().value
@@ -322,7 +322,9 @@ fun SourcesSettings(viewModel: SettingsViewModel) {
                 SettingsCategory("Manage "+com.apkupdater.tracked.Policies.serverName,if(viewModel.releases.server.isEmpty())"Pair your server" else "Apps, channels, limits and connection",R.drawable.ic_custom_server){ visible=true }
             }
         }
-        if(visible) com.apkupdater.tracked.SourceSheet(panel=com.apkupdater.tracked.Panel.SOURCES){ visible=false }
+        if(visible) com.apkupdater.tracked.SourceSheet(panel=com.apkupdater.tracked.Panel.SOURCES,
+            serverCheck=serverCheck?.let{action->{visible=false;action()}},
+            schedule={visible=false;viewModel.setUpdates()}){ visible=false }
     }
 	item(key="providers-$epoch") {
 		// Every sub-screen puts the D-pad on its first row as it opens. Until build 179 only the

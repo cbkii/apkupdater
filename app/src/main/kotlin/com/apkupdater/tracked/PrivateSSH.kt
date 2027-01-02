@@ -85,7 +85,8 @@ object PrivateSSH {
             command.matches(Regex("fetch2 [a-f0-9]{64} [a-f0-9]{64}")))
         val (user,overlay,pin) = parse(spec)
         val lan=store.homeLan
-        val wifi=try { ServerRoute.wifiAddress(store.app,lan,store.homeClient) }catch(_:SecurityException){null}
+        val network=ServerRoute.current(store.app)
+        val wifi=network?.device?.takeIf{ServerRoute.reason(lan,store.homeClient,store.router,network)==null}
         val key=identity(false)
         val session=ServerRoute.connect(overlay,lan,wifi){host,local->
             check(spec==store.server && store.enabled && !Thread.currentThread().isInterrupted)
@@ -105,7 +106,7 @@ object PrivateSSH {
                     val socket=java.net.Socket()
                     try{
                         socket.connect(java.net.InetSocketAddress(address,port),1800)
-                        if(socket.localAddress.hostAddress!=local)throw java.io.IOException("Wi-Fi route changed")
+                        if(socket.localAddress.hostAddress!=local || ServerRoute.current(store.app)!=network)throw java.io.IOException("Wi-Fi route changed")
                         return socket
                     }catch(e:Exception){socket.close();throw e}
                 }
@@ -114,6 +115,12 @@ object PrivateSSH {
             })
             try{
                 session.connect(if(local!=null)4500 else 12000)
+                if(local!=null && network!=null){
+                    if(ServerRoute.current(store.app)!=network || store.homeLan!=lan ||
+                        ServerRoute.reason(lan,store.homeClient,store.router,network)!=null)
+                        throw java.io.IOException("Wi-Fi changed during authentication")
+                    store.rememberHome(lan,network)
+                }
                 store.connectedVia(if(local!=null)"Home LAN" else "Tailscale")
                 session
             }catch(e:Exception){session.disconnect();throw e}

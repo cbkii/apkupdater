@@ -40,4 +40,21 @@ class RouteTest {
     @Test fun digestIsCanonical(){
         assertEquals("000f1080ff",byteArrayOf(0,15,16,-128,-1).hex())
     }
+
+    @Test fun savedNetworkMustMatchAndNeverOverridesThePairedAddress(){
+        val current=ServerRoute.Wifi(client,24,"10.9.5.1")
+        assertEquals("10.9.5.1/24",current.key)
+        assertTrue(ServerRoute.matchesProfile(home,current.key))
+        for (value in listOf("", "10.9.5.1/32","10.9.6.1/24","10.9.5.0/24","10.9.5.1/024","10.9.5.1"))assertFalse(ServerRoute.matchesProfile(home,value))
+        assertNull(ServerRoute.reason(home,"",current.key,current))
+        assertNull(ServerRoute.reason(home,client,"",current))
+        assertNotNull(ServerRoute.reason(home,"","",current))
+        assertNotNull(ServerRoute.reason(home,"10.9.5.20",current.key,current))
+        assertNotNull(ServerRoute.reason(home,client,current.key,null))
+        assertNotNull(ServerRoute.reason(home,client,current.key,current.copy(prefix=25)))
+        assertNotNull(ServerRoute.reason(home,client,current.key,current.copy(gateway="10.9.5.2")))
+        assertNotNull(ServerRoute.reason(home,client,"",current.copy(gateway="")))
+        assertNotNull(ServerRoute.reason("",client,current.key,current))
+        assertNotNull(ServerRoute.reason("10.9.6.11",client,current.key,current))
+    }
 }
