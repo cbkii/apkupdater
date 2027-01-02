@@ -15,6 +15,9 @@ import androidx.compose.ui.unit.dp
 import com.apkupdater.data.ui.AppUpdate
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.flow.first
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.File
 
 fun transferError(e:Exception):String=when(e){
@@ -61,6 +64,8 @@ class UpdateQueue(
     private var approval:CompletableDeferred<Unit>?=null
     private var request by mutableStateOf<Intent?>(null)
     private var waiting by mutableStateOf<CompletableDeferred<Boolean>?>(null)
+    // Keep late receipts even if the progress dialog is dismissed.
+    private val handedOff = mutableMapOf<InstallAttempt, AppUpdate>()
     private var retry=listOf<AppUpdate>()
     private var bulk=false
     private var status by mutableStateOf("")
@@ -217,14 +222,10 @@ class UpdateQueue(
                         handoff(chunk.map{it to ready.getValue(it)},via)
                     }
                 }
-                val ok=results.values.count{it=="Installed"}
-                val currentCount=results.values.count{it=="Already current"}
-                status="$ok installed"+(if(currentCount>0)" · $currentCount current" else "")+
-                    " · ${jobs.size-ok-currentCount} incomplete"
+                summary()
             }catch(e:CancellationException){
-                val pending=waiting!=null
-                status=if(pending)"Check the installer for results" else "Cancelled"
-                results.filterValues{it!="Installed"}.keys.forEach{results[it]=if(pending)"Not confirmed" else "Stopped"}
+                results.filterValues { it=="Verified" || it=="Queued" }.keys.forEach { results[it]="Stopped" }
+                summary()
             }catch(e:Exception){status=transferError(e)}
             finally{task=null;running.clear();choose=null;request=null;waiting=null;warning=null;approval=null}
         }.also{it.start()}
@@ -232,7 +233,7 @@ class UpdateQueue(
 
     private suspend fun handoff(chunk:List<Pair<AppUpdate,Review>>,via:String){
         status="Checking files for $via"
-        val intents=linkedMapOf<AppUpdate,Intent>()
+        val intents=linkedMapOf<AppUpdate,InstallerLaunch>()
         for((u,r) in chunk){
             try{
                 val intent=runInterruptible(Dispatchers.IO){
@@ -252,44 +253,85 @@ class UpdateQueue(
         }
         if(intents.isEmpty())return
         for(u in intents.keys.toList())if(!Policies.isUpgrade(u) || Policies.book.behaviourFor(u.packageName)=="Monitor" || bulk && !Policies.batchEligible(u)){
-            intents.remove(u)
+            val removed = intents.remove(u)
+            if (removed != null) withContext(Dispatchers.IO) { store.abandonLaunch(removed.attempt) }
             results[u]="Source disabled before handoff"
         }
         if(intents.isEmpty())return
         val done=CompletableDeferred<Boolean>()
         waiting=done
         status="Waiting for $via"
-        request=if(via=="App Manager")managerQueue(intents.values.toList()) else intents.values.first()
-        val launched=done.await()
-        waiting=null
-        status="Checking installed versions"
-        val unresolved=intents.keys.toMutableSet()
-        if(launched)for(i in 0..5){
-            if(i>0)delay(800)
-            for(u in unresolved.toList()){
-                val ok=withContext(Dispatchers.IO){runCatching{store.confirmPending(u.packageName)}.getOrDefault(false)}
-                if(ok){
-                    unresolved.remove(u)
-                    results[u]="Installed"
-                    withContext(Dispatchers.IO){store.markInstalled(chunk.first { it.first==u }.second)}
-                    confirmed(u)
-                }
+        val launches = intents.values.map { it.intent }
+        request = if (via=="App Manager") managerQueue(launches) else launches.first()
+        if (!done.await()) {
+            waiting = null
+            for ((u, launch) in intents) {
+                withContext(Dispatchers.IO) { store.abandonLaunch(launch.attempt) }
+                results[u] = "Cannot open $via. Check installer visibility or choose another installer."
+                retry = retry + u
             }
-            if(unresolved.isEmpty())break
+            return
         }
-        if(unresolved.size<intents.size)store.scheduleSync()
-        for(u in unresolved){
-            results[u]=if(launched)"Cancelled or installation not confirmed" else "Cannot open $via. Check installer visibility or choose another installer."
-            retry=retry+u
+        for ((u, launch) in intents) {
+            handedOff[launch.attempt] = u
+            results[u] = "Awaiting installation"
+        }
+        status = "Waiting for $via to install"
+        // Start observing immediately, even if the installer never returns a result.
+        store.awaitConfirmation(intents.values.map { it.attempt }, ::settle)
+        waiting = null
+    }
+
+    private fun summary() {
+        val ok = results.values.count { it == "Installed" }
+        val current = results.values.count { it == "Already current" }
+        val pending = results.values.count { it == "Awaiting installation" }
+        val other = results.size - ok - current - pending
+        status = listOfNotNull("$ok installed", "$current current".takeIf { current > 0 },
+            "$pending awaiting confirmation".takeIf { pending > 0 },
+            "$other incomplete".takeIf { other > 0 }).joinToString(" · ")
+    }
+
+    private fun settle(attempt: InstallAttempt, outcome: InstallState) {
+        if (outcome == InstallState.WAITING) return
+        val u = handedOff.remove(attempt) ?: return
+        if (outcome == InstallState.CONFIRMED) confirmed(u)
+        if (results[u] == "Awaiting installation" && u !in handedOff.values) {
+            results[u] = if (outcome == InstallState.CONFIRMED) "Installed" else "Not confirmed"
+            if (!busy) summary()
+        }
+    }
+
+    /** Called on foreground entry and system package changes, including after process death. */
+    fun reconcile(pkg: String? = null) {
+        scope.launch {
+            val tracked = handedOff.keys.filter { pkg == null || it.pkg == pkg }
+            val outcomes = withContext(Dispatchers.IO) {
+                val packages = if (pkg == null) store.pendingPackages() else listOf(pkg)
+                // Check the current handoff first, even if this queue still holds an
+                // older attempt for the same package from a previous dialog.
+                for (name in packages) store.checkInstall(name)
+                tracked.associateWith { store.checkInstall(it.pkg, it) }
+            }
+            outcomes.forEach { (attempt, state) -> settle(attempt, state) }
         }
     }
 
     @Composable fun Panel(){
-        val launcher=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){waiting?.complete(true)}
-        LaunchedEffect(request){
+        val launcher=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){installerChanged()}
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(request, lifecycle){
             val intent=request?:return@LaunchedEffect
+            // A completed group can leave its installer on top. Don't try to start
+            // the next installer from a stopped activity.
+            lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+            if (intent !== request) return@LaunchedEffect
             request=null
-            try{launcher.launch(intent)}catch(_:Exception){waiting?.complete(false)}
+            val launch = waiting ?: return@LaunchedEffect
+            try {
+                launcher.launch(intent)
+                launch.complete(true)
+            } catch (_: Exception) { launch.complete(false) }
         }
         if(results.isEmpty())return
         fun stop(){
@@ -304,7 +346,10 @@ class UpdateQueue(
                     if(choose!=null)installerOptions.drop(1).forEach{v->
                         FilledTonalButton(onClick={choose?.complete(v)}){Text(v)}
                     }else{
-                        if(busy){
+                        if (waiting != null) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            Text("Stopping the wait does not cancel the installer.")
+                        } else if(busy){
                             LinearProgressIndicator(progress={count.toFloat()/results.size},modifier=Modifier.fillMaxWidth())
                             Text("$count of ${results.size} processed")
                         }
@@ -325,6 +370,8 @@ class UpdateQueue(
             dismissButton={
                 if(busy && waiting==null)CancelWork("Cancel remaining updates",::stop)
                 if(waiting!=null)CancelWork("Stop waiting for installer") { task?.cancel() }
+                if (!busy && results.values.any { it == "Awaiting installation" })
+                    TextButton(onClick={reconcile()}){Text("Check status")}
                 if(!busy && retry.isNotEmpty())TextButton(onClick={start(retry,bulk,true)}){Text("Retry incomplete")}
             })
     }
