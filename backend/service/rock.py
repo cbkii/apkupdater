@@ -3,7 +3,7 @@
 import json, sys, time, runpy, html, re
 from pathlib import Path
 from html.parser import HTMLParser
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import urlsplit, parse_qs, urljoin
 
 
 class Page(HTMLParser):
@@ -36,7 +36,7 @@ class Page(HTMLParser):
                 for name in parse_qs(u.query).get("id", []):
                     if re.fullmatch(r"[a-zA-Z][.\w]{2,102}", name):
                         self.play.add(name)
-            if not u.netloc and raw.startswith("/download/") and len(raw) < 225:
+            if "download/" in raw and len(raw)<225:
                 self.anchors.append(raw)
 
     def handle_endtag(self, tag):
@@ -84,9 +84,10 @@ def parse(profile, link, blob):
         issue = "Different edition"
     loc = urlsplit(link).path.replace("/apps/", "/download/", 1)
     active = [
-        u
-        for u in pg.anchors
-        if urlsplit(u).path == loc and parse_qs(urlsplit(u).query).get("version") == [version]
+        part.path.rstrip("/")+"?"+part.query
+        for part in (urlsplit(urljoin(link,u)) for u in pg.anchors)
+        if part.scheme=="https" and part.netloc=="www.rockmods.net" and not part.fragment
+        and part.path in (loc,loc+"/") and parse_qs(part.query,keep_blank_values=True)=={"version":[version]}
     ]
     import hashlib
     revision=hashlib.sha256(json.dumps([title,version,sorted(set(active)),j.get("dateModified"),

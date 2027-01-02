@@ -118,7 +118,7 @@ def browser(item, index, elapsed=0):
         if parts[:1] in (["visit"],["stage"]) and len(parts)>=2 and not item.get("routeHost") and "rockmods.net" not in parts[1]:
             item["routeHost"] = parts[1]
     if result.returncode:
-        if result.returncode == -14:
+        if result.returncode in (-14,124):
             return "Browser time limit reached"
         if "TimeoutError" in result.stderr:
             return "Mirror or control timed out"

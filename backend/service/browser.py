@@ -1,6 +1,7 @@
 """Public, normal browser controls only. Never authenticate or solve a challenge."""
 
 from pathlib import Path
+import tempfile
 import sys, runpy, os, hashlib, re, json, time, urllib.parse as url, signal
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from targets import rank
@@ -51,7 +52,7 @@ def page_link(k, v, link):
     u = url.urlsplit(link)
     return (
         u.netloc == ROCK
-        and u.path == path
+        and u.path in (path,path+"/")
         and url.parse_qs(u.query, keep_blank_values=True) == {"version": [v]}
     )
 
@@ -105,21 +106,28 @@ def variant(page, item, idx, deadline):
         if block(page):
             return None, "variant challenge"
         matches = {}
-        for el in page.locator("a:visible,button:visible").all()[:120]:
+        for el in page.query_selector_all("a:visible,button:visible")[:120]:
             title = " ".join(el.inner_text().split())
             if not re.match(r"(?i)^(?:link [1-5]$|(?:free )?download\b)", title):
                 continue
-            if not el.is_enabled() or not free_control(el) or pending_control(el):
+            if not el.is_enabled() or not free_control(el,page) or pending_control(el):
                 continue
             if re.fullmatch(r"Link [1-5]", title, re.I):
                 lines = el.evaluate('e=>e.parentElement.parentElement.innerText.trim()').splitlines()
                 family = lines[0] if lines else ""
                 pattern = item.get("variant","Normal Version|Universal")
                 android = re.fullmatch(r"Download \(Android [0-9.L]+\+\)",family,re.I)
-                if restricted(family) or not (re.search(pattern, family, re.I)
-                    or android and pattern == "Normal Version|Universal"):
+                # Some layouts use a generic Download heading. The ABI,
+                # edition and size follow on separate lines above Link 1.
+                fields=[]
+                for line in lines:
+                    if re.fullmatch(r"Link [1-5]",line.strip(),re.I): break
+                    if line.strip(): fields.append(line.strip())
+                text=" ".join(fields[:4])
+                generic=family.strip().lower()=="download" and not item.get("customVariant")
+                if restricted(text) or not (re.search(pattern,text,re.I) or generic
+                        or android and pattern=="Normal Version|Universal"):
                     continue
-                text = " ".join(lines[:3])
             else:
                 text = title
                 if item.get("customVariant") and not re.search(item["variant"], text, re.I):
@@ -158,10 +166,58 @@ def obstacle(body):
     return ""
 
 
+TIMER = re.compile(
+    r"(?i)\b(?:please wait|ready in|available (?:in|after)|generating|download (?:in|starts in|ready in)|countdown|wait(?: for)?|link expires after waiting)"
+    r"[^\d\n]{0,22}(\d{1,4}\s*(?:sec(?:ond)?s?|s)\b|(?:\d+:)?\d{1,2}:[0-5]\d\b)"
+)
+
+
+def wait_seconds(body):
+    longest=0
+    for m in TIMER.finditer(body):
+        label=m[1]
+        value=0
+        for field in re.findall(r"\d+",label):
+            value=min(86400,value*60+int(field[:6]))
+        longest=max(longest,value)
+    return longest
+
+
 def countdown(body):
-    return bool(re.search(
-        r"(?i)(?:please wait|ready in|available (?:in|after)|generating|download (?:in|starts in)|countdown|wait for)[^\d\n]{0,18}(?:[1-9]\d*\s*(?:sec|s\b)|(?:\d+:)?\d{1,2}:[0-5]\d\b)",
-        body))
+    return wait_seconds(body)>0
+
+
+def step_key(page, node, label):
+    # Query tokens can change on every redraw. Only an actual path change or
+    # a new labelled step on this page justifies another click.
+    def place(link):
+        u=url.urlsplit(link)
+        return (u.hostname,u.path.rstrip("/"))
+    target=node.evaluate("""e => e.getAttribute('data-url') || e.getAttribute('data-href') ||
+        e.getAttribute('formaction') || e.form?.action || e.href || ''""")
+    return place(page.url), label.lower(), place(url.urljoin(page.url,target))
+
+
+def publish(path, directory):
+    # Chromium has finished writing its private temporary file. Hash once
+    # and promote it by rename on the cache filesystem, never a second copy.
+    if path.is_symlink() or not path.is_file() or not 65536 <= path.stat().st_size <= 600*1024**2:
+        return "unexpected file"
+    with path.open("rb") as stream:
+        if stream.read(4)!=b"PK\x03\x04":
+            return "unexpected file"
+        stream.seek(0)
+        sha=hashlib.file_digest(stream,"sha256").hexdigest()
+    dst=directory/(sha+".apk")
+    if dst.is_symlink() or dst.exists() and not dst.is_file():
+        return "unexpected cache entry"
+    if dst.exists():
+        with dst.open("rb") as previous:
+            if hashlib.file_digest(previous,"sha256").hexdigest()==sha:
+                return sha
+        dst.rename(dst.with_suffix("."+str(time.time_ns())+".invalid"))
+    os.replace(path,dst)
+    return sha
 
 
 def protect_redirects(ctx, page):
@@ -188,9 +244,10 @@ def run(k, item, idx=0):
     limit = min(260, max(1, int(item.get("transferLimit", 185))))
     deadline = time.monotonic() + limit
     signal.alarm(min(185, limit))
-    with sync_playwright() as pw:
+    with tempfile.TemporaryDirectory(prefix=".incoming-",dir=Path.cwd()) as incoming, sync_playwright() as pw:
         browser = pw.chromium.launch(
             chromium_sandbox=True,
+            downloads_path=incoming,
             headless=True,
             timeout=18000,
             args=["--disable-background-networking", "--disable-sync"],
@@ -241,9 +298,9 @@ def run(k, item, idx=0):
                 return "listing challenge"
             links = [
                 a
-                for a in page.locator("a[href^='/download/']").all()
-                if a.is_visible() and free_control(a)
-                and page_link(k, item["version"], url.urljoin(page.url, a.get_attribute("href")))
+                for a in page.query_selector_all("a[href*='download/']:visible")[:80]
+                if page_link(k,item["version"],a.evaluate("e=>e.href")) and free_control(a,page)
+                and not pending_control(a)
             ]
             if not links:
                 return "release routing changed"
@@ -258,11 +315,13 @@ def run(k, item, idx=0):
         for i in range(196):
             if time.monotonic() >= deadline - 3:
                 return "public download wait expired"
-            if ctx.pages: ctx.pages[-1].wait_for_timeout(1000)
+            if downloads:
+                break
+            if ctx.pages: ctx.pages[-1].wait_for_timeout(650 if i<6 else 1000)
             else: return "unapproved redirect • open publisher page"
             if downloads:
                 break
-            if len(acted) >= 4 and i > 188:
+            if len(acted)>=6 and i>188:
                 break
             active = [p for p in ctx.pages if p in sessions and permitted(p.url)]
             if not active:
@@ -281,7 +340,12 @@ def run(k, item, idx=0):
                 reason = obstacle(body)
                 if reason:
                     return reason + " on " + host
-                if countdown(body):
+                seconds=wait_seconds(body)
+                if seconds:
+                    # Poll slowly during a long visible timer, faster near zero.
+                    # Always read the new page and recheck the enabled control.
+                    if seconds>=4:
+                        p.wait_for_timeout(min(4000, (seconds-2)*1000))
                     continue
                 choices = []
                 pending = False
@@ -289,21 +353,22 @@ def run(k, item, idx=0):
                 # calls. Resolve a single visible element, never a shifting nth index.
                 for n in p.query_selector_all("a:visible,button:visible,input[type=submit]:visible")[:120]:
                     label = n.evaluate("""e => e.isConnected && !e.disabled ?
-                        (e.value || e.innerText || '') : ''""")
+                        (e.value || e.innerText || e.ariaLabel || e.title || '') : ''""")
                     label = " ".join(label.split())
                     if (
                         re.fullmatch(
-                            r"(?:start download process|start download|free download|download(?: now| file| apk)?|generate (?:download )?link|create download link(?:\s+(?:size|file size):?\s*[\d.]+\s*[mgk]b)?|click here to download|download via browser|direct download|download to device)(?:\s*\(?[\d.]+\s*[MG]B\)?)?",
+                            r"(?:start download process|start download|free download|continue to (?:free )?download|proceed to (?:free )?download|get (?:free )?download link|download(?: now| file| apk)?|generate (?:download )?link|create download link(?:\s+(?:size|file size):?\s*[\d.]+\s*[mgk]b)?|click here to download|download via browser|direct download|download to device)(?:\s*\(?[\d.]+\s*[MG]B\)?)?",
                             label,
                             re.I,
                         )
-                        and (p.url, label) not in acted
                         and free_control(n,p)
                     ):
                         if pending_control(n):
                             pending = True
                             continue
-                        choices.append((n, label))
+                        key=step_key(p,n,label)
+                        if key not in acted:
+                            choices.append((n,label,key))
             except Error as exc:
                 if p.is_closed() or any(t in str(exc).lower() for t in (
                         "context was destroyed","not attached","frame was detached","cannot find context")):
@@ -312,12 +377,14 @@ def run(k, item, idx=0):
             explicit = [x for x in choices if x[1].lower().startswith("free download")]
             if explicit:
                 choices = explicit
-            if len(choices) == 1 and len(acted) < 4:
-                n, label = choices[0]
+            if len(choices)==1 and len(acted)<6:
+                n,label,key=choices[0]
                 print("stage", url.urlsplit(p.url).hostname, len(acted) + 1, flush=True)
                 if not n.is_visible() or not n.is_enabled() or pending_control(n) or not free_control(n,p):
                     continue
-                acted.add((p.url, label))
+                if key!=step_key(p,n,label):
+                    continue
+                acted.add(key)
                 n.click(timeout=min(14000,max(1000,(deadline-time.monotonic())*1000)))
             elif len(choices) > 1:
                 return "multiple download targets"
@@ -337,32 +404,23 @@ def run(k, item, idx=0):
         if len(downloads) != 1 or not permitted(downloads[0].url):
             return "ambiguous transfer"
         x = downloads[0]
-        f = Path.cwd() / (k + ".part")
-        print("stage", url.urlsplit(x.url).hostname, 5, flush=True)
-        # Only a single permitted download can use the extra transfer time.
-        remaining = int(deadline - time.monotonic())
-        if remaining < 1:
+        print("stage", url.urlsplit(x.url).hostname, "transfer", flush=True)
+        remaining=int(deadline-time.monotonic())
+        if remaining<1:
             return "Browser time limit reached"
         signal.alarm(remaining)
-        x.save_as(f)
-        if not 65536 <= f.stat().st_size <= 600 * 1024**2 or f.open("rb").read(4) != b"PK\x03\x04":
-            return "unexpected file"
-        with f.open("rb") as stream:
-            sha = hashlib.file_digest(stream, "sha256").hexdigest()
-        dst = Path.cwd() / (sha + ".apk")
-        if dst.is_symlink():
-            return "unexpected cache entry"
-        if dst.exists():
-            with dst.open("rb") as previous:
-                if hashlib.file_digest(previous, "sha256").hexdigest() == sha:
-                    f.unlink()
-                    return sha
-            dst.rename(dst.with_suffix("." + str(time.time_ns()) + ".invalid"))
-        os.replace(f, dst)
-        return sha
+        file=Path(x.path())
+        if len(downloads)!=1 or file.parent.resolve()!=Path(incoming).resolve():
+            return "ambiguous transfer"
+        return publish(file,Path.cwd())
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     item = json.load(sys.stdin)
+    def interrupt(sig,frame):
+        raise SystemExit(124 if sig==signal.SIGALRM else 143)
+    signal.signal(signal.SIGALRM,interrupt)
+    signal.signal(signal.SIGTERM,interrupt)
     print(run(item["slug"], item, item["index"]), flush=True)
+    signal.alarm(0)

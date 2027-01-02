@@ -1,4 +1,4 @@
-# APKUpdater service 3.1.13
+# APKUpdater service 3.1.14
 
 The Debian companion is optional. A restricted SSH command starts a process for each request. There is no daemon, new listener, cron job, inbound HTTP, password exchange or shared Telegram login. One service account serves one policy owner. The package contains no profiles, signing material, downloads or channel IDs. The architecture-independent package targets Debian 13 with Python 3.11 or later and native Android build tools.
 
@@ -7,7 +7,7 @@ The Debian companion is optional. A restricted SSH command starts a process for 
 Check the release hashes first. On the Debian host run
 
 ```sh
-sudo apt install ./apkupdater-service_3.1.13_all.deb
+sudo apt install ./apkupdater-service_3.1.14_all.deb
 apkupdater-service init
 apkupdater-service doctor
 ```
@@ -151,8 +151,14 @@ Protocol 2 advertises an optional recovery capability. Earlier clients keep usin
 
 The connection screen can show aggregate browser attempts, channel checks, reuse, reassessment, deferred work, elapsed time and server limits. Counts refer to source checks and may include several per app. Limits stay host-controlled. Configure them in the private server configuration. No new service or scheduled task is required.
 
-### Public mirror progression in 3.1.13
+### Public mirror progression in 3.1.14
 
 Listings are checked before opening Chromium. Only a unique application mapping qualifies. Unchanged verified files can satisfy a check. An outstanding listing keeps its place across ordinary checks, including a restart. Browser waits share the overall time limit but no longer exhaust the separate inexpensive metadata allowance. The configured browser-attempt limit still applies. No new timer or daemon is required.
 
 The worker selects among the compatible controls actually offered. An untried mirror of this revision wins over a failed one regardless of historical success on other sites. Channel links retain per-post progress. A versioned APK name in a download disposition can contain an edition such as Premium. Paid routes, Play links and account challenges remain excluded. An owner-verification message means use the publisher page and associate the file after completing any required manual steps. A deferred check waits for a later authorised check.
+
+### Mirror waits and transfers in 3.1.14
+
+The worker accepts same-origin absolute or relative release links with the exact release path and version. It evaluates the variant information above numbered links, waits on visible positive countdowns and checks the enabled free control again before each click. A changed query token alone does not count as a new step. A wait that cannot fit the remaining budget can defer a known slow route to the next check.
+
+Chromium stages the transfer in a private directory on the cache filesystem. After the browser finishes, the service checks the file header, size and digest and promotes it by rename. Package, ABI, signing and variant checks still govern catalogue use. This saves a second full-file copy without opening extra connections. Service-side throttles, account checks and interactive prompts remain in effect.

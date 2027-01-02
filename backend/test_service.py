@@ -34,6 +34,36 @@ class Tests(unittest.TestCase):
         self.assertFalse(p.routes.needs_full_window(ref+"1",[0],130))
         self.assertFalse(p.routes.needs_full_window(ref,[1],130))
 
+    def test_mirror_times_and_paths(self):
+        import browser
+        self.assertEqual(browser.wait_seconds("Ready in 00:00"),0)
+        self.assertEqual(browser.wait_seconds("Download available in 00:12"),12)
+        self.assertEqual(browser.wait_seconds("Wait 5 seconds • Generating link in 1:03"),63)
+        self.assertEqual(browser.wait_seconds("219 MB • download now"),0)
+        base="https://www.rockmods.net/download/app-mod-apk/?version=5"
+        self.assertTrue(browser.page_link("app","5",base))
+        self.assertFalse(browser.page_link("app","5",base+"&version=6"))
+        self.assertFalse(browser.page_link("app","5",base+"&tier=vip"))
+        self.assertFalse(browser.page_link("app","5",base.replace("app-mod","other-mod")))
+
+    def test_completed_download_reuses_inode_and_refuses_symlinks(self):
+        import browser
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp)
+            src=directory/"temporary"
+            src.write_bytes(b"PK\x03\x04"+bytes(65536))
+            inode=src.stat().st_ino
+            h=browser.publish(src,directory)
+            cached=directory/(h+".apk")
+            self.assertEqual(inode,cached.stat().st_ino)
+            src.write_bytes(cached.read_bytes())
+            self.assertEqual(browser.publish(src,directory),h)
+            self.assertEqual(inode,cached.stat().st_ino)
+            cached.unlink()
+            cached.symlink_to(src)
+            self.assertEqual(browser.publish(src,directory),"unexpected cache entry")
+            self.assertTrue(src.exists())
+
     def test_retry_never_repeats_top_slot_while_other_routes_remain(self):
         with patch.object(p.routes,"stats",return_value={"rock:2":{"n":20,"ok":20}}):
             self.assertEqual(p.routes.slots(0,[2],3),[0,1])

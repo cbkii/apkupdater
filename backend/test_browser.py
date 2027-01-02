@@ -70,7 +70,21 @@ def main():
         assert b.pending_control(p.locator("a"))
         p.set_content('<a href="/download/test" aria-disabled="true">Download</a>')
         assert b.pending_control(p.locator("a"))
-        print("Pending link re-read and inactive controls excluded.")
+        p.set_content('<a href="/one/phase?ticket=1">Continue to download</a>')
+        anchor=p.locator("a")
+        first=b.step_key(p,anchor,anchor.inner_text())
+        anchor.evaluate("""e=>e.href="/one/phase?ticket=2" """)
+        assert b.step_key(p,anchor,anchor.inner_text())==first
+        anchor.evaluate("""e=>e.href="/two/phase" """)
+        assert b.step_key(p,anchor,anchor.inner_text())!=first
+        anchor.evaluate("""e=>e.href="/vip/phase" """)
+        assert not b.free_control(anchor,p)
+        print("Pending link re-read, subpath progression and restricted targets checked.")
+        p.set_content("""<section>Download<br>Universal<br>6.3 MB
+            <div><button>Link 1</button><button id="free2">Link 2</button></div></section>""")
+        el,err=b.variant(p,{"slotOrder":[3,1,0]},3,time.monotonic()+9)
+        assert not err and el.get_attribute("id")=="free2",err
+        print("Multi-line variant and available mirror selected.")
         p.set_content("<input type=password><button>Download universal</button>")
         assert b.variant(p, {}, 0, time.monotonic() + 9)[1] == "variant challenge"
         print("Challenge halted.")

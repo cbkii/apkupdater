@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import *
 
-VERSION = "3.1.13"
+VERSION = "3.1.14"
 
 
 def ready():
