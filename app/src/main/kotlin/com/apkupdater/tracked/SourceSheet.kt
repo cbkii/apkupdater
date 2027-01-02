@@ -66,7 +66,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL }
             try {block()}
             catch(e:CancellationException){message="Cancelled"}
             catch(_:PrivateSSH.Busy){message="${Policies.serverName} is busy. Retry after the current check."}
-            catch(_:com.jcraft.jsch.JSchException){message="SSH failed. Check Tailscale and pairing."}
+            catch(_:com.jcraft.jsch.JSchException){message="SSH failed. Check your network and pairing."}
             catch(e:ImportError){message=e.explanation}
             catch(_:java.util.zip.ZipException){message="Invalid archive. Select a complete APK or split bundle."}
             catch(_:SecurityException){message="File permission expired. Choose the file again."}
@@ -310,10 +310,32 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL }
             Text(if(connected) "Paired" else "Optional Debian companion server",style=MaterialTheme.typography.titleMedium)
             OutlinedTextField(label,{label=it.take(30)},label={Text("Server display name")},singleLine=true,modifier=Modifier.fillMaxWidth())
             TextButton(onClick={changed(if(Policies.rename(label))"Display name saved" else "Choose another name")}){Text("Save name")}
-            TextButton(enabled=connected && !busy,onClick={
+            var route by remember {mutableStateOf(store.lastRoute)}
+            var address by remember {mutableStateOf(store.homeLan)}
+            var editing by remember {mutableStateOf(false)}
+            if(connected){
+                val valid=address.isBlank() || ServerRoute.valid(address.trim())
+                OutlinedTextField(address,{address=it.take(32);editing=true},
+                    label={Text("Home LAN · server IPv4")},singleLine=true,isError=!valid,
+                    supportingText={Text(if(valid)"Wi-Fi first on the home subnet. Blank uses Tailscale only."
+                        else "Enter a private IPv4 address without a port.")},modifier=Modifier.fillMaxWidth())
+                Row{
+                    TextButton(enabled=!busy && valid && editing,onClick={
+                        store.setLan(address.trim());editing=false;changed("Route saved. Test connection to verify.")
+                    }){Text("Save LAN")}
+                    TextButton(enabled=!busy,onClick={
+                        store.setLan(null);address=store.homeLan;editing=false;changed("Using the paired server’s default")
+                    }){Text("Use server default")}
+                }
+                if(route.isNotBlank())Text("Last connection · $route",style=MaterialTheme.typography.bodySmall)
+            }
+            TextButton(enabled=connected && !busy && !editing,onClick={
                 scope.launch {
                     changed("Testing connection…")
-                    changed(if(withContext(Dispatchers.IO){runCatching {store.ping()}.getOrDefault(false)})"Authenticated · protocol 2" else "Connection failed. Check pairing and network.")
+                    val ok=withContext(Dispatchers.IO){runCatching {store.ping()}.getOrDefault(false)}
+                    if(!editing)address=store.homeLan
+                    route=store.lastRoute
+                    changed(if(ok)"Authenticated · $route · protocol 2" else "Connection failed. Check pairing and network.")
                 }
             }){Text("Test connection")}
         Text("When paired, Check sends managed package versions, public signing fingerprints, source choices, tracked GitHub links and review history to your server. The phone keeps its own private key.")

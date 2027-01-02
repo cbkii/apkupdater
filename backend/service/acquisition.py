@@ -12,6 +12,7 @@ def receipt(o, directory):
 
 def fetch(o, folder=None, limits=None):
     directory = folder or CACHE
+    need(not o["sha"] or re.fullmatch("[a-f0-9]{64}",o["sha"]), "invalid digest")
     memo = receipt(o, directory)
     if folder is None:
         import preload
@@ -25,9 +26,13 @@ def fetch(o, folder=None, limits=None):
     h = o["sha"]
     key = memo.stem
     known = h or read(memo).get("sha")
-    if known and (directory / (known + ".apk")).exists():
+    if known and re.fullmatch("[a-f0-9]{64}",known) and (directory / (known + ".apk")).exists():
         candidate=directory/(known+".apk")
-        if not candidate.is_symlink() and re.fullmatch("[a-f0-9]{64}",known) and sha256(candidate)==known:
+        size=None if o.get("edition")=="F-Droid" else o["size"]
+        if unchanged(candidate,known,size):
+            return known
+        if not candidate.is_symlink() and sha256(candidate)==known:
+            need(size is None or candidate.stat().st_size==size,"asset size mismatch")
             return known
         need(not candidate.is_symlink(),"invalid cache entry")
         candidate.rename(candidate.with_suffix(f".{time.time_ns()}.invalid"))
@@ -52,6 +57,7 @@ def fetch(o, folder=None, limits=None):
         str(p),
     ]
     if limits: cmd += ["--limit-rate",str(limits[1])+"K"]
+    need(not p.is_symlink(),"invalid partial")
     if h:
         cmd += ["-C", "-"]
     r = sp.run(cmd + [o["url"]], stderr=sp.DEVNULL, timeout=245 if limits else 45)
@@ -76,22 +82,8 @@ def listing(p):
     slug = p["rock"]
     need(re.fullmatch("[a-zA-Z0-9_-]+", slug), "slug")
     link = "https://www.rockmods.net/apps/" + slug + "-mod-apk"
-    data = sp.check_output(
-        [
-            "curl",
-            "-q",
-            "--proto",
-            "=https",
-            "--max-time",
-            "12",
-            "-fsS",
-            "--max-filesize",
-            "2500000",
-            link,
-        ],
-        timeout=15,
-        stderr=sp.DEVNULL,
-    )
+    import listings
+    data=listings.get(link,2500000,12)
     return dict(
         rock.parse(p, link, data),
         slug=slug,

@@ -75,24 +75,32 @@ def releases(channel, terms, allow=True):
     file = R / ("feed-" + str(channel["id"]) + ".json")
     old = read(file)
     req = dict(channel=name, id=channel["id"], terms=terms)
+    matched = old.get("rowTerms",old.get("terms",{}))
     if terms and allow and time.time() - old.get("at", 0) >= INTERVAL:
         # Re-evaluate one ordinary page after upgrading the link classifier.
         # Never add another API call, reset budgets or reuse an old entitlement.
         cursor = old.get("cursor", 0) if old.get("terms") == terms and old.get("linkSchema")==2 else 0
         result = call(dict(req, cursor=cursor))
+        # A narrow check cannot discard other matches or advance their cursor.
+        # Keep the query scope distinct from the provenance of each retained row.
+        retained = {k:v for k,v in old.get("rows",{}).items()
+                    if k in matched and (k not in terms or matched[k]==terms[k])
+                    and 0<=time.time()-v["edited"]<180*86400}
+        found = {k:v for k,v in result["rows"].items() if k in terms}
+        matched = {**{k:matched[k] for k in retained}, **{k:terms[k] for k in found}}
         old = dict(
             at=time.time(),
             linkSchema=2,
             terms=terms,
             cursor=result["cursor"],
-            rows={**{k:v for k,v in old.get("rows", {}).items()
-                     if k in terms and old.get("terms",{}).get(k)==terms[k]}, **result["rows"]},
+            rowTerms=matched,
+            rows={**retained, **found},
         )
         save(file, old)
     return {
         k: v
         for k, v in old.get("rows", {}).items()
-        if k in terms and old.get("terms",{}).get(k)==terms[k] and 0 <= time.time() - v["edited"] < 180 * 86400
+        if k in terms and matched.get(k)==terms[k] and 0 <= time.time() - v["edited"] < 180 * 86400
     }
 
 

@@ -75,24 +75,47 @@ object PrivateSSH {
         return parts
     }
 
-    fun <T> request(spec: String, command: String, read: (InputStream)->T): T {
-        require(command=="profiles2" || command.matches(Regex("sync2 [A-Za-z0-9_-]{10,48000}")) ||
-            command.matches(Regex("catalog2 [a-f0-9]{64}( [A-Za-z0-9._]{3,220})?")) ||
+    fun <T> request(store: Tracked, spec: String, command: String, read: (InputStream)->T): T {
+        require(command=="profiles2" || command=="profiles3" || command.matches(Regex("sync2 [A-Za-z0-9_-]{10,48000}")) ||
+            command.matches(Regex("catalog[23] [a-f0-9]{64}( [A-Za-z0-9._]{3,220})?")) ||
             command.matches(Regex("fetch2 [a-f0-9]{64} [a-f0-9]{64}")))
-        val (user,host,pin) = parse(spec)
-        val client = JSch()
-        client.setKnownHosts("$host ssh-rsa $pin\n".byteInputStream())
-        client.addIdentity(identity(false),null)
-        val session = client.getSession(user,host,22)
-        session.setConfig("StrictHostKeyChecking","yes")
-        session.setConfig("PreferredAuthentications","publickey")
-        session.setConfig("server_host_key","rsa-sha2-512,rsa-sha2-256")
-        session.setConfig("PubkeyAcceptedAlgorithms","rsa-sha2-512,rsa-sha2-256")
-        session.setConfig("kex","ecdh-sha2-nistp256,ecdh-sha2-nistp384")
-        session.setConfig("cipher.c2s","aes128-ctr,aes256-ctr")
-        session.setConfig("cipher.s2c","aes128-ctr,aes256-ctr")
+        val (user,overlay,pin) = parse(spec)
+        val lan=store.homeLan
+        val wifi=try { ServerRoute.wifiAddress(store.app,lan,store.homeClient) }catch(_:SecurityException){null}
+        val key=identity(false)
+        val session=ServerRoute.connect(overlay,lan,wifi){host,local->
+            check(spec==store.server && store.enabled && !Thread.currentThread().isInterrupted)
+            val client = JSch()
+            client.setKnownHosts("$host ssh-rsa $pin\n".byteInputStream())
+            client.addIdentity(key,null)
+            val session = client.getSession(user,host,22)
+            session.setConfig("StrictHostKeyChecking","yes")
+            session.setConfig("PreferredAuthentications","publickey")
+            session.setConfig("server_host_key","rsa-sha2-512,rsa-sha2-256")
+            session.setConfig("PubkeyAcceptedAlgorithms","rsa-sha2-512,rsa-sha2-256")
+            session.setConfig("kex","ecdh-sha2-nistp256,ecdh-sha2-nistp384")
+            session.setConfig("cipher.c2s","aes128-ctr,aes256-ctr")
+            session.setConfig("cipher.s2c","aes128-ctr,aes256-ctr")
+            if(local!=null)session.setSocketFactory(object:com.jcraft.jsch.SocketFactory {
+                override fun createSocket(address:String,port:Int):java.net.Socket {
+                    val socket=java.net.Socket()
+                    try{
+                        socket.connect(java.net.InetSocketAddress(address,port),1800)
+                        if(socket.localAddress.hostAddress!=local)throw java.io.IOException("Wi-Fi route changed")
+                        return socket
+                    }catch(e:Exception){socket.close();throw e}
+                }
+                override fun getInputStream(socket:java.net.Socket)=socket.getInputStream()
+                override fun getOutputStream(socket:java.net.Socket)=socket.getOutputStream()
+            })
+            try{
+                session.connect(if(local!=null)4500 else 12000)
+                store.connectedVia(if(local!=null)"Home LAN" else "Tailscale")
+                session
+            }catch(e:Exception){session.disconnect();throw e}
+        }
         try {
-            session.connect(12000)
+            check(spec==store.server && store.enabled && !Thread.currentThread().isInterrupted)
             session.serverAliveInterval = 15000
             session.serverAliveCountMax = 25
             val channel = session.openChannel("exec") as ChannelExec

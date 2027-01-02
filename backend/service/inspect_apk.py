@@ -9,8 +9,8 @@ def inspect(sha):
     sdk = int(CONFIG.get("sdk", 35))
     path = CACHE / (sha + f".sdk{sdk}.json")
     stamp = [f.stat().st_size, f.stat().st_mtime_ns, f.stat().st_ctime_ns]
-    prior = read(path)
-    if prior.get("stamp") == stamp and prior.get("schema") == 4:
+    prior = inspection(f,sha,stamp[0])
+    if prior:
         return prior
     checkfile(f, sha, stamp[0])
     m = metadata.read(f, sdk)
@@ -58,8 +58,8 @@ def delta(left, right):
     return " · ".join(text)
 
 
-def comparison(pkg, sha, profile, row, prev):
-    current = inspect(sha)
+def comparison(pkg, sha, profile, row, prev, current=None):
+    current = current or inspect(sha)
     m = current["meta"]
     fp = current["fp"]
     need(pkg == m["pkg"], "package mismatch")

@@ -46,26 +46,8 @@ def release(obj, responses, rolling=False):
         + "/releases/"
         + ("tags/" + segment(tag) if tag else "latest")
     )
-    if endpoint not in responses:
-        responses[endpoint] = json.loads(
-            sp.check_output(
-                [
-                    "/usr/bin/curl",
-                    "-q",
-                    "--proto",
-                    "=https",
-                    "--max-time",
-                    "14",
-                    "-fsS",
-                    "--max-filesize",
-                    "8000000",
-                    endpoint,
-                ],
-                stderr=sp.DEVNULL,
-                timeout=17,
-            )
-        )
-    data = responses[endpoint]
+    import listings
+    data=listings.release(endpoint,responses)
     actual = data["tag_name"]
     if data["draft"] or not actual or tag and actual != tag:
         raise ValueError("release")

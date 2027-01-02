@@ -1,4 +1,4 @@
-# APKUpdater service 3.1.8
+# APKUpdater service 3.1.9
 
 The Debian companion is optional. A restricted SSH command starts a process for each request. There is no daemon, new listener, cron job, inbound HTTP, password exchange or shared Telegram login. One service account serves one policy owner. The package contains no profiles, signing material, downloads or channel IDs. The architecture-independent package targets Debian 13 with Python 3.11 or later and native Android build tools.
 
@@ -7,7 +7,7 @@ The Debian companion is optional. A restricted SSH command starts a process for 
 Check the release hashes first. On the Debian host run
 
 ```sh
-sudo apt install ./apkupdater-service_3.1.8_all.deb
+sudo apt install ./apkupdater-service_3.1.9_all.deb
 apkupdater-service init
 apkupdater-service doctor
 ```
@@ -55,7 +55,7 @@ A single service budget covers scans and attachments including manual checks. Li
 
 ## Operation and recovery
 
-Protocol 2 supports profiles2, sync2, catalog2 and fetch2 only. Android sends opted-in package records with source decisions, version codes, public signer fingerprints and review history. A stale write is refused. Downloads require a permitted current token, matching bytes and a current file grant. After four hours the service can renew an exact digest only from a recorded, still-permitted release. Changed bytes are quarantined and never streamed. The phone can refresh the affected application and retry the same file. One writer runs at a time. Status 73 means busy and 75 means rejected or unavailable. Manual checks share the same jobs and cooldowns. Stopping a check does not necessarily stop a server request already in progress. Interrupted jobs retain retry markers. The cache is private and persists across upgrades.
+Protocol 2 retains `profiles2`, `sync2`, `catalog2` and `fetch2`. Servers advertising `compact` support `profiles3` without annotations and `catalog3` with gzip framing. Clients bound the decoded payload to 1 MiB. A digest of unchanged rules and device state can suppress a redundant sync while the server confirms the same token, target and a recent acknowledgement (under ten minutes). A conflict still requires resolution. Android sends opted-in package records with source decisions, version codes, public signer fingerprints and review history. A stale write is refused. Downloads require a permitted current token, matching bytes and a current file grant. After four hours the service can renew an exact digest only from a recorded, still-permitted release. Changed bytes are quarantined and never streamed. The phone can refresh the affected application and retry the same file. One writer runs at a time. Status 73 means busy and 75 means rejected or unavailable. Manual checks share the same jobs and cooldowns. Stopping a check does not necessarily stop a server request already in progress. Interrupted jobs retain retry markers. The cache is private and persists across upgrades.
 
 Run `apkupdater-service doctor` to inspect configuration, status and cooldown. Run `apkupdater-service disable` before maintenance. If busy, let the active check finish. Preserve the previous package and private state locally. Upgrade using apt install with the new file, run doctor and enable. Roll back with `sudo apt install --allow-downgrades ./previous.deb` only with a compatible protocol and state. Restore a private snapshot if needed and reconcile changed policies before enabling. Remove with `sudo apt remove apkupdater-service` after disabling it and revoking the app-only entry. Removal leaves user data intact.
 
@@ -125,3 +125,22 @@ The optional hourly job runs at idle I/O priority with a CPU quota and a memory 
 The optional compareInstalled list in profiles2 lets the paired client hash an installed APK once for a permitted profile with an edition and baseline. The client reuses the digest until that package changes. A recorded same-edition predecessor or a matching configured baseline with a corresponding edition label can link a newer file after an older release rolls off the feed. The phone independently checks the installed digest, variant identifier, signer, numeric progression and current policy. Keep baseline and edition mappings accurate. Unknown editions remain manual.
 
 A feed edit preserves unchanged package queries. When the feed is incomplete, a permitted Telegram download from the previous seven days can be reconstructed from its successful job, package history and verified bytes. An unreferenced APK alone is insufficient. Recovery does not reset the source timestamp or the Telegram budget.
+
+## Optional home route and acquisition limits
+
+The existing pairing remains the fallback. In the private server config, optional `homeLan` and `homeClient` are private IPv4 strings for the server and expected phone, respectively. Reserve these addresses on the home network. If restricting the paired key by source address, the administrator must allow the specific client address on each route. Retain the same restricted command and host key. The package never edits SSH trust. A subnet match alone cannot prove home identity. The app checks the source address and SSH pin before issuing a command. VPN routing can prevent LAN use. Save an empty LAN override on Android to revert to Tailscale only.
+
+Optional top-level `limits` settings use the following defaults.
+
+| Setting | Default | Range | Purpose |
+|---|---:|---:|---|
+| freshSeconds | 1800 | 0–1800 | Successful listing reuse for ordinary checks |
+| browserAttempts | 3 | 1–15 | Shared browser budget per check across mirrors |
+| reserveMiB | 1536 | 512–32768 | Minimum free space before acquisition work |
+| metadataMiB | 32 | 1–256 | Compressed listing cache after full checks |
+| metadataDays | 7 | 1–30 | Public validator retention |
+| partialDays | 7 | 1–60 | Abandoned digest-named partial file retention |
+
+A single-app refresh rechecks listings subject to provider backoff, reusing matching verified files. A recent web listing with the same structured revision and profile can reuse the file for up to a day. An invisible change at a mirror with identical metadata may take that long to surface. Telegram budgets and cooldowns apply independently. A new request scope uses its own cursor check and preserves other matching cached posts.
+
+Public validators require a fresh server response before reuse. A damaged validator forces a normal request. The metadata cap covers these validators only. Full checks never prune final APKs, private receipts or quarantine. Standalone prefetch remains opt-in with separate limits. APK transfers still check the full digest on the server and the receiving device. `doctor` reports counters from the most recent catalogue. Calls to a channel adapter can be cache hits, and browser attempts count dispatches rather than successful downloads.

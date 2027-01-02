@@ -1,6 +1,6 @@
-# APKUpdater · Preview 12
+# APKUpdater · Preview 13
 
-Install the signed **APKUpdater-Tracked-preview12.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
+Install the signed **APKUpdater-Tracked-preview13.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
 
 ## Everyday use
 
@@ -65,6 +65,14 @@ In Apps, select one app or several, open **Update sources → Source pack** and 
 For export, select a single app and use **Export pack**. The default shares priority only. The checkbox also exports app and group restrictions as exclusions. Account access, channel identities, installed apps, global switches, personal mappings, release history and specific subscriptions stay local. A pack cannot enable a provider or start tracking. A future format, unknown field, invalid binding or duplicate provider fails validation.
 
 ## Sources and matching
+
+### Home Wi-Fi and mobile data
+
+In **Settings → Sources → Custom Server → Pairing and GitHub assets**, tap **Test connection** once over Tailscale to learn the paired server’s defaults. Under **Home LAN · server IPv4**, enter the server’s private address and tap **Save LAN** to override the default. A saved blank field means Tailscale only. **Use server default** removes the override.
+
+On matching Wi-Fi, test again and look for **Authenticated · Home LAN**. Mobile data, an unknown route or a failed LAN connection before the command starts uses the paired Tailscale address. Both routes check the same SSH host key. If a transfer breaks, retry from the card. No second pairing is needed. Check the server’s allowed client address if a home test keeps using Tailscale.
+
+### GitHub assets
 
 Under **Pairing and GitHub assets**, paste a GitHub release page to browse APKs or paste an exact asset URL. Select the intended installed app. **Track asset** saves the mapping. Use **Correct match** to replace a mistaken assignment.
 

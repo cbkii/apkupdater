@@ -1,6 +1,6 @@
 """One low-priority, opt-in prefetch. Never shares a browser or Telegram session."""
 import shutil, tempfile, os, time, hashlib, json, fcntl
-from common import R, CACHE, CONFIG, read, save, lease, need, target_id, sha256, checkfile, locate
+from common import R, CACHE, CONFIG, read, save, lease, need, target_id, sha256, checkfile, locate, unchanged, save_changed, limits
 import protocol, acquisition, projects, metadata, targets, assets, variants, fingerprint
 
 STATE = R/"prefetch.json"
@@ -23,7 +23,7 @@ def identity(o):
 def claim(o):
     # Only the exact current, permitted release can consume prepared bytes.
     saved=read(STATE).get("files",{}).get(identity(o))
-    if saved and saved["at"] >= time.time()-config()["days"]*86400:
+    if saved and 0<=time.time()-saved["at"]<config()["days"]*86400:
         sha=saved["sha"]
         f=R/"prepared"/(sha+".apk")
         if f.is_file():
@@ -81,7 +81,7 @@ def prepare():
         attempts=book.setdefault("attempts",{})
         options=list(choices(state,now,opts))
         if not options:
-            save(STATE,book)
+            save_changed(STATE,book)
             return "No recent eligible pre-download rules"
         selected=min(options,key=lambda x:attempts.get(protocol.digest(x),0))
         key=protocol.digest(selected)
@@ -102,12 +102,12 @@ def prepare():
     if known:
         try:
             candidate = locate(known)
-            if sha256(candidate) == known:
+            if unchanged(candidate,known) or sha256(candidate) == known:
                 return "Already cached"
         except FileNotFoundError:
             pass
     used=sum(f.stat().st_size for f in root.glob("*.apk"))
-    limit=min(opts["perFileMiB"]*1048576,opts["limitMiB"]*1048576-used,shutil.disk_usage(root).free-2**31)
+    limit=min(opts["perFileMiB"]*1048576,opts["limitMiB"]*1048576-used,shutil.disk_usage(root).free-max(2048,limits()["reserveMiB"])*1048576)
     if limit<=0 or (o["edition"]!="F-Droid" and o["size"]>limit):return "Cache or file limit"
     with tempfile.TemporaryDirectory(dir=root) as temp:
         sha=acquisition.fetch(o,folder=type(root)(temp),limits=(limit,opts["rateKiB"]))
@@ -123,6 +123,9 @@ def prepare():
             fresh=read(protocol.POLICY)
             need(fresh==state and selected in choices(fresh,time.time(),opts),"policy changed")
             need(protocol.permitted(row,src,label,sha,o["page"]),"excluded")
+            # The foreground may have finished while this download was outside the lease.
+            if unchanged(CACHE/(sha+".apk"),sha,f.stat().st_size):
+                return "Already cached"
             files[key]=dict(sha=sha,size=f.stat().st_size,at=now)
             os.replace(f,root/(sha+".apk"))
             save(STATE,book)

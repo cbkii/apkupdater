@@ -41,6 +41,16 @@ class Tracked(context:Context) {
     var server:String
         get()=prefs.getString("server","").orEmpty()
         set(v) { prefs.edit().putString("server",v).apply(); Policies.storeChanges(false) }
+    val homeLan get()=prefs.getString("homeLan",null)?:prefs.getString("lanHint","").orEmpty()
+    val homeClient get()=prefs.getString("lanClient","").orEmpty()
+    val lastRoute get()=prefs.getString("lastRoute","").orEmpty()
+    fun connectedVia(route:String){
+        if(lastRoute!=route)prefs.edit().putString("lastRoute",route).apply()
+    }
+    fun setLan(value:String?){
+        require(value.isNullOrEmpty() || ServerRoute.valid(value))
+        prefs.edit().putString("homeLan",value).apply()
+    }
     fun followed()=gson.fromJson(prefs.getString("links","[]"),Array<Follow>::class.java).toList()
     fun follow(links:List<Follow>) {
         Policies.protect(links.map { it.pkg })
@@ -48,10 +58,8 @@ class Tracked(context:Context) {
         clearCatalog()
         Policies.storeChanges()
     }
-    fun cache():Snapshot? = if(!prefs.getBoolean("tracked2",false)) null else prefs.getString("catalog",null)?.let {
-        gson.fromJson(it,Snapshot::class.java).let { snap -> snap.copy(items=snap.items.filter { o ->
-            Policies.rank(o)!=Int.MAX_VALUE || o.stage=="empty"
-        }) }
+    fun cache():Snapshot? = if(!prefs.getBoolean("tracked2",false)) null else rawCache()?.let { snap ->
+        snap.copy(items=snap.items.filter { o -> Policies.rank(o)!=Int.MAX_VALUE || o.stage=="empty" })
     }
     fun cacheTime()=prefs.getLong("lastAcquisition",0)
     fun clearCatalog(){ prefs.edit().remove("catalog").apply(); Policies.changed() }
@@ -85,7 +93,8 @@ class Tracked(context:Context) {
     fun toggle(key:String) { prefs.edit().putBoolean(key,!prefs.getBoolean(key,false)).apply(); Policies.changed() }
     fun forgetServer(){
         PrivateSSH.forget()
-        prefs.edit().remove("server").remove("catalog").remove("syncToken").remove("conflict").apply()
+        prefs.edit().remove("homeLan").remove("lanHint").remove("lanClient").remove("lastRoute")
+            .remove("syncDigest").remove("brief3").remove("server").remove("catalog").remove("syncToken").remove("conflict").apply()
         Policies.storeChanges()
     }
     @Suppress("DEPRECATION")
@@ -141,8 +150,15 @@ class Tracked(context:Context) {
         enrich(response,rawCache())
         response.getInt("schema")==2
     }
-    fun rawCache()=prefs.getString("catalog",null)?.let{gson.fromJson(it,Snapshot::class.java)}
-    private fun request(spec:String,cmd:String):JSONObject=PrivateSSH.request(spec,cmd){stream ->
+    // Cache only the parsed record. Never memoize permission or eligibility decisions.
+    private var parsed:Pair<String,Snapshot>?=null
+    @Synchronized fun rawCache():Snapshot? {
+        val text=prefs.getString("catalog",null) ?: run {parsed=null;return null}
+        parsed?.let{if(it.first==text)return it.second}
+        return gson.fromJson(text,Snapshot::class.java).also {parsed=text to it}
+    }
+    private fun request(spec:String,cmd:String):JSONObject=PrivateSSH.request(this,spec,cmd){wire ->
+        val stream=if(cmd.startsWith("catalog3 "))java.util.zip.GZIPInputStream(wire) else wire
         val buf=ByteArray(1048577)
         var total=0
         while(total<buf.size) {
@@ -151,7 +167,23 @@ class Tracked(context:Context) {
             total+=n
         }
         require(total in 1 until buf.size)
-        JSONObject(String(buf,0,total,Charsets.UTF_8)).also { require(it.getInt("schema")==2) }
+        JSONObject(String(buf,0,total,Charsets.UTF_8)).also {
+            require(it.getInt("schema")==2)
+            if(cmd.startsWith("profiles") && spec==server){
+                val lan=it.optString("homeLan").takeIf(ServerRoute::valid).orEmpty()
+                val device=it.optString("homeClient").takeIf(ServerRoute::valid).orEmpty()
+                prefs.edit().putBoolean("brief3",it.optBoolean("compact"))
+                    .putString("lanHint",lan).putString("lanClient",device).apply()
+            }
+        }
+    }
+    private fun handshake(spec:String):JSONObject {
+        if(prefs.getBoolean("brief3",false)){
+            try{return request(spec,"profiles3")}catch(e:PrivateSSH.Unavailable){
+                if(e.status<=0)throw e
+            }
+        }
+        return request(spec,"profiles2")
     }
     val conflict get()=prefs.contains("conflict")
     fun keepLocal(){
@@ -185,11 +217,12 @@ class Tracked(context:Context) {
             val skipped=prefs.getStringSet("skips:$p",emptySet()).orEmpty().toList().takeLast(40)
             val row=JSONObject()
             val baseline=baseline(p,existing[p].orEmpty(),compareFile=p in compare && sources.isNotEmpty())
+            check(baseline!=null && baseline.at==current.lastUpdateTime && baseline.code==current.code())
             if(level>=2){
                 val skipVariants=chain.flatMap{it.excludedVariants}.distinct()
                 row.put("installedName",current.versionName.orEmpty().take(160))
-                    .put("installedVariant",baseline?.variant.orEmpty())
-                    .put("installedSha",baseline?.sha.orEmpty())
+                    .put("installedVariant",baseline.variant)
+                    .put("installedSha",baseline.sha)
                     .put("variantOnly",chain.lastOrNull{it.onlyVariant.isNotBlank()}?.onlyVariant.orEmpty())
                     .put("variantPrefer",chain.lastOrNull{it.preferredVariant.isNotBlank()}?.preferredVariant.orEmpty())
                     .put("variantExclude",org.json.JSONArray(skipVariants))
@@ -202,12 +235,17 @@ class Tracked(context:Context) {
                 .put("only",exclusive.firstOrNull().orEmpty())
                 .put("ignore",org.json.JSONArray(chain.flatMap {it.ignore}.map(Channels::choice).distinct()))
                 .put("prefer",Channels.choice(chain.lastOrNull {it.favourite.isNotEmpty()}?.favourite.orEmpty()))
-                .put("signer",installedSigner(p)).put("code",current.code()).put("skip",org.json.JSONArray(skipped.sorted()))
+                .put("signer",baseline.signer).put("code",current.code()).put("skip",org.json.JSONArray(skipped.sorted()))
                 .put("history",org.json.JSONArray(history(p))))
         }
         val body=JSONObject().put("schema",2).put("base",prefs.getString("syncToken","")).put("items",items)
         if(smart)body.put("device",JSONObject().put("sdk",android.os.Build.VERSION.SDK_INT)
             .put("abi",org.json.JSONArray(android.os.Build.SUPPORTED_ABIS.toList())))
+        val prior=body.getString("base")
+        val digest=MessageDigest.getInstance("SHA-256").digest(
+            (items.toString()+"|"+(body.optJSONObject("device")?.toString()?:"")).toByteArray()).hex()
+        if(!conflict && hex64.matches(prior) && hello.optString("token")==prior &&
+            hello.optBoolean("syncCurrent") && prefs.getString("syncDigest",null)==digest)return prior
         val enc=android.util.Base64.encodeToString(body.toString().toByteArray(),11)
         if(enc.length>48000)throw PolicyLimit()
         check(enabled && !Thread.currentThread().isInterrupted)
@@ -218,7 +256,7 @@ class Tracked(context:Context) {
             prefs.edit().putString("conflict",token).apply()
             error("Policy conflict")
         }
-        prefs.edit().putString("syncToken",token).remove("conflict").apply()
+        prefs.edit().putString("syncToken",token).putString("syncDigest",digest).remove("conflict").apply()
         return token
     }
     fun skip(o:Offer) {
@@ -239,7 +277,7 @@ class Tracked(context:Context) {
                 if(syncGeneration.get()!=generation || !enabled || server.isBlank() || conflict || Policies.invalid)return@synchronized
                 runCatching {
                     val spec=server
-                    val capabilities=request(spec,"profiles2").also{directory(it)}
+                    val capabilities=handshake(spec).also{directory(it)}
                     val profiles=capabilities.getJSONArray("packages")
                     val packages=(0 until profiles.length()).map{profiles.getString(it)}.toSet()
                     Policies.protect(packages)
@@ -286,7 +324,7 @@ class Tracked(context:Context) {
         }
         if(spec.isNotBlank()) try {
             check(enabled && !Thread.currentThread().isInterrupted)
-            val hello=request(spec,"profiles2").also{directory(it)}
+            val hello=handshake(spec).also{directory(it)}
             val profiles=hello.getJSONArray("packages")
             val managed=(0 until profiles.length()).map { profiles.getString(it) }.toSet()
             Policies.protect(managed)
@@ -294,7 +332,7 @@ class Tracked(context:Context) {
             val requested=managed+links.map { it.pkg }
             check(enabled && startBook==Policies.book && selection==Policies.following && enabledBefore.intersect(stores.toSet())==Policies.global().intersect(stores.toSet()) && !Thread.currentThread().isInterrupted)
             val data=if(only.isEmpty() || only in requested)
-                request(spec,"catalog2 $token"+if(only.isNotEmpty())" $only" else "")
+                request(spec,(if(hello.optBoolean("compact"))"catalog3 " else "catalog2 ")+token+if(only.isNotEmpty())" $only" else "")
             else JSONObject().put("offers",org.json.JSONArray()).put("errors",org.json.JSONArray()).put("token",token)
             require(data.getString("token")==token)
             directory(data)
@@ -380,14 +418,14 @@ class Tracked(context:Context) {
             if(conflict || !hex64.matches(token)) throw ImportError("Sync source preferences in Settings first.")
             val spec=server
             try {
-                return PrivateSSH.request(spec,"fetch2 $token ${o.revision}",::receive)
+                return PrivateSSH.request(this,spec,"fetch2 $token ${o.revision}",::receive)
             }catch(e:PrivateSSH.Unavailable){
                 if(e.status<=0 || Thread.currentThread().isInterrupted)throw e
                 val fresh=refresh(o.pkg)
                 val match=fresh.items.firstOrNull {it.key==o.key && it.issue.isEmpty() && it.bytes==o.bytes && it.cert==o.cert}
                     ?:throw ImportError(fresh.problems.firstOrNull() ?: fresh.items.firstOrNull{it.pkg==o.pkg && it.publisher==o.publisher}?.issue?.takeIf{it.isNotBlank()} ?: "Release changed. Check updates to select the latest version.")
                 check(spec==server && canSend(match))
-                return PrivateSSH.request(spec,"fetch2 ${prefs.getString("syncToken","")} ${o.revision}",::receive)
+                return PrivateSSH.request(this,spec,"fetch2 ${prefs.getString("syncToken","")} ${o.revision}",::receive)
             }
         }
         val a=Asset.parse(o.download)
@@ -421,7 +459,15 @@ class Tracked(context:Context) {
     }
 }
 
-fun ByteArray.hex()=joinToString("") { "%02x".format(it.toInt() and 255) }
+fun ByteArray.hex():String {
+    val digits="0123456789abcdef"
+    return buildString(size*2){
+        for(byte in this@hex){
+            val v=byte.toInt() and 255
+            append(digits[v ushr 4]);append(digits[v and 15])
+        }
+    }
+}
 fun fileHash(file:File):String {
     val digest=MessageDigest.getInstance("SHA-256")
     file.inputStream().buffered().use { stream ->

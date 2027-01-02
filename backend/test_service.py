@@ -18,6 +18,103 @@ p.CONFIG["apps"] = {pkg: {"assets": [dict(edition="Test", asset=spec)], "terms":
 
 
 class Tests(unittest.TestCase):
+    def test_targeted_channel_does_not_destroy_other_cached_hits(self):
+        name=dict(name="release1",id=32456)
+        path=root/"feed-32456.json"
+        terms={"a":["one"],"b":["two"]}
+        hits={key:dict(edited=int(p.time.time()),mid=10) for key in terms}
+        save(path,dict(rows=hits,terms=terms,linkSchema=2,cursor=11))
+        with patch.object(channels,"call",return_value=dict(rows={},cursor=12)) as call:
+            self.assertEqual(list(channels.releases(name,{"a":["one"]})),["a"])
+            self.assertEqual(channels.releases(name,terms),hits)
+            self.assertFalse(channels.releases(name,{"b":["new"]},False))
+            self.assertEqual(call.call_count,1)
+            self.assertEqual(call.call_args.args[0]["cursor"],0)
+            save(path,dict(read(path),at=0))
+            channels.releases(name,terms)
+            self.assertEqual(call.call_args.args[0]["cursor"],0)
+
+    def test_compact_and_legacy_protocol(self):
+        import gzip
+        self.row.update(sources=[])
+        token=self.sync()["token"]
+        def response(command):
+            stream=io.BytesIO()
+            p.handle(command,stream)
+            return stream.getvalue()
+        with patch.dict(p.CONFIG,homeLan="192.168.20.3",homeClient="192.168.20.9"):
+            brief=json.loads(response("profiles3"))
+            self.assertTrue(brief["compact"] and brief["syncCurrent"])
+            self.assertEqual(brief["homeLan"],"192.168.20.3")
+            self.assertNotIn("annotations",brief)
+            self.assertIn("annotations",json.loads(response("profiles2")))
+            self.assertEqual(json.loads(response("catalog2 "+token)),
+                             json.loads(gzip.decompress(response("catalog3 "+token))))
+            save(p.POLICY,dict(read(p.POLICY),at=0))
+            self.assertFalse(p.brief()["syncCurrent"])
+            with self.assertRaises(ValueError): response("catalog3 "+"0"*64)
+
+    def test_conditional_and_shared_release_listing(self):
+        import listings
+        endpoint="https://api.github.com/repos/example/example/releases/latest"
+        def first(argv,**kw):
+            Path(argv[argv.index("--etag-save")+1]).write_bytes(b'W/"first"\n')
+            return b'{"tag":"one"}200'
+        with tempfile.TemporaryDirectory() as d,patch.object(listings,"DIR",Path(d)),patch.object(
+                listings.sp,"check_output",side_effect=first) as request:
+            session={}
+            for i in range(12):
+                self.assertEqual(listings.release(endpoint,session)["tag"],"one")
+            self.assertEqual(request.call_count,1)
+            request.side_effect=None
+            request.return_value=b"304"
+            self.assertEqual(listings.release(endpoint,{})["tag"],"one")
+            self.assertIn('If-None-Match: W/"first"',request.call_args.args[0])
+            path=next(Path(d).glob("*.etag"))
+            path.write_bytes(path.read_bytes()[:-5])
+            request.return_value=b'{"tag":"two"}200'
+            self.assertEqual(listings.release(endpoint,{})["tag"],"two")
+            self.assertNotIn("-H",request.call_args.args[0])
+            request.return_value=b'503'
+            session={}
+            for i in range(3):
+                with self.assertRaises(ValueError):listings.release(endpoint,session)
+            self.assertEqual(request.call_count,4)
+
+    def test_cache_mutation_forces_digest_check(self):
+        h=hashlib.sha256(b"data").hexdigest()
+        with tempfile.TemporaryDirectory() as d,patch.object(acquisition,"sha256",wraps=acquisition.sha256) as check:
+            f=Path(d)/(h+".apk")
+            f.write_bytes(b"data")
+            st=f.stat()
+            meta=f.with_suffix(".sdk"+str(p.CONFIG.get("sdk",35))+".json")
+            save(meta,dict(schema=4,stamp=[4,st.st_mtime_ns,st.st_ctime_ns],fp=dict(sha=h,markers=[],versions=[]),
+                           meta=dict(size=4,names={},pkg=pkg,code=1,version="1",minimum=22,
+                                     abi=[],embedded=[],schemes=["v2"],manifest="test",cert="a"*64)))
+            a=dict(sha=h,stamp="date",url="https://example.org/a.apk",size=4)
+            self.assertEqual(acquisition.fetch(a,Path(d)),h)
+            check.assert_not_called()
+            f.write_bytes(b"oops")
+            os.utime(f,ns=(st.st_atime_ns,st.st_mtime_ns))
+            with patch.object(acquisition.sp,"run",return_value=acquisition.sp.CompletedProcess([],1)):
+                with self.assertRaises(ValueError):acquisition.fetch(a,Path(d))
+            check.assert_called_once()
+            self.assertFalse(f.exists())
+
+    def test_tidy_only_expired_disposable_entries(self):
+        import listings
+        with tempfile.TemporaryDirectory() as d,patch.object(listings,"DIR",Path(d)),patch.object(listings,"CACHE",Path(d)):
+            h="a"*64
+            for suffix in [".etag",".part",".apk",".json",".invalid"]:
+                f=Path(d)/(h+suffix)
+                f.write_bytes(b"1")
+                os.utime(f,(10,10))
+            (Path(d)/("b"*64+".part")).write_bytes(b"1")
+            self.assertEqual(listings.tidy(p.limits()),2)
+            self.assertEqual(len(list(Path(d).iterdir())),4)
+            with patch.dict(p.CONFIG,limits={"browserAttempts":0}):
+                with self.assertRaises(ValueError):p.limits()
+
     def test_reindex_does_not_bypass_exclusion_or_expiry(self):
         entry = dict(at=100, pkg=pkg, source="Telegram", label="release1", link="https://example.org")
         channel = dict(name="release1", id=12345, source="Telegram")
@@ -165,6 +262,24 @@ class Tests(unittest.TestCase):
                     "https://uploadrar.com:bad/a"]:
             self.assertFalse(permitted(url),url)
         self.assertTrue(permitted(allowed))
+
+    def test_browser_budget_rotates_queued_work(self):
+        data={name:dict(rock="example") for name in [pkg,"org.example.Other","org.example.Third"]}
+        listing=dict(link="https://www.rockmods.net/apps/test",version="5",issue="")
+        self.row.update(sources=["RockMods"])
+        with patch.dict(p.CONFIG,apps=data,limits={"browserAttempts":1}), patch.object(
+                p,"packages",list(data)), patch.object(acquisition,"listing",return_value=listing) as check, patch.object(
+                acquisition,"browser",return_value="owner verification on mirror") as browser:
+            token=p.accept(dict(schema=2,items={name:self.row for name in data},base=""))["token"]
+            p.catalog(token)
+            self.assertEqual(browser.call_count,1)
+            self.assertEqual(check.call_count,3)
+            p.catalog(token)
+            self.assertEqual(browser.call_count,2)
+            self.assertEqual(check.call_count,4)
+            self.assertEqual(read(root/"last-check.json")["browser"],1)
+            p.catalog(token)
+            self.assertEqual(browser.call_count,3)
 
     def test_rock_fallback(self):
         channel = dict(id=12345,name="example1",source="RockMods",fallbackFor="RockMods")

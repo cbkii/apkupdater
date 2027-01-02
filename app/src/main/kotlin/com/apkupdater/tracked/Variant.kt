@@ -90,7 +90,7 @@ fun Rule.clearMatch()=copy(favourite="",exclusive="",ignore=emptySet(),preferred
     val same=saved!=null && saved.at==appInfo.lastUpdateTime && saved.code==appInfo.code() && saved.name==appInfo.versionName.orEmpty()
     if(same && saved.variant.isNotEmpty())return saved
     val path=appInfo.applicationInfo?.sourceDir?.let(::File) ?: return null
-    val signer=installedSigner(pkg)
+    val signer=if(same && saved.signer.isNotEmpty())saved.signer else installedSigner(pkg)
     val possible=rows.filter{it.pkg==pkg && it.code==appInfo.code() && it.cert==signer && it.bytes==path.length()}
     val sha=if(same && saved.sha.isNotEmpty())saved.sha else if(possible.isEmpty() && !compareFile)"" else
         runCatching{fileHash(path)}.getOrDefault("")

@@ -88,7 +88,11 @@ def parse(profile, link, blob):
         for u in pg.anchors
         if urlsplit(u).path == loc and parse_qs(urlsplit(u).query).get("version") == [version]
     ]
+    import hashlib
+    revision=hashlib.sha256(json.dumps([title,version,sorted(set(active)),j.get("dateModified"),
+                                       j.get("fileSize"),j.get("downloadUrl")],sort_keys=True).encode()).hexdigest()
     return dict(
+        revision=revision,
         source="rock",
         edition="RockMods",
         version=version,

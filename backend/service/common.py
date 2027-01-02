@@ -72,3 +72,46 @@ def activate(device):
 activate(read(R/"feedback.json").get("device"))
 def target_id():
     return str(CONFIG.get("sdk",35)) + "/" + ",".join(CONFIG.get("abi",[]))
+
+def limits():
+    defaults = dict(freshSeconds=(1800, 0, 1800), reserveMiB=(1536, 512, 32768),
+                    browserAttempts=(3, 1, 15), metadataMiB=(32, 1, 256),
+                    metadataDays=(7, 1, 30), partialDays=(7, 1, 60))
+    cfg=CONFIG.get("limits",{})
+    need(isinstance(cfg,dict) and not set(cfg)-defaults.keys(),"unsupported limit")
+    result={}
+    for name,(default,lo,hi) in defaults.items():
+        v=cfg.get(name,default)
+        need(type(v) is int and lo<=v<=hi,"invalid limit "+name)
+        result[name]=v
+    return result
+
+
+def save_changed(path,data):
+    if not path.exists() or read(path)!=data:
+        save(path,data)
+
+
+def inspection(f,sha,size=None):
+    # Metadata reuse only. fetch2 still hashes every file before transmission.
+    if not f.is_file() or f.is_symlink() or f.stem!=sha:
+        return None
+    st=f.stat()
+    if size is not None and st.st_size!=size:
+        return None
+    try:
+        entry=read(f.with_suffix(".sdk"+str(int(CONFIG.get("sdk",35)))+".json"))
+        meta,fp=entry["meta"],entry["fp"]
+        if (entry.get("schema")==4 and entry.get("stamp")==[st.st_size,st.st_mtime_ns,st.st_ctime_ns]
+                and fp["sha"]==sha and meta["size"]==st.st_size
+                and re.fullmatch("[a-f0-9]{64}",meta["cert"]) and isinstance(meta["names"],dict)
+                and {"pkg","code","version","minimum","abi","embedded","schemes","manifest"}<=meta.keys()
+                and {"markers","versions"}<=fp.keys()):
+            return entry
+    except (KeyError,TypeError,ValueError,OSError,AttributeError):
+        pass
+    return None
+
+
+def unchanged(f,sha,size=None):
+    return inspection(f,sha,size) is not None

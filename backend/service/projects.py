@@ -4,26 +4,11 @@ from targets import asset
 from common import CONFIG
 
 
-def release(pkg, projects):
+def release(pkg, projects, session=None):
     repo, pattern = projects[pkg]
     if repo == "F-Droid":
-        d = json.loads(
-            sp.check_output(
-                [
-                    "curl",
-                    "-q",
-                    "--proto",
-                    "=https",
-                    "--max-time",
-                    "16",
-                    "-fsS",
-                    "--max-filesize",
-                    "850000",
-                    "https://f-droid.org/api/v1/packages/" + pkg,
-                ],
-                timeout=20,
-            )
-        )
+        import listings
+        d=json.loads(listings.get("https://f-droid.org/api/v1/packages/"+pkg,850000,16))
         code = int(d["suggestedVersionCode"])
         name = pkg + "_" + str(code) + ".apk"
         release = next(i for i in d["packages"] if i["versionCode"] == code)
@@ -39,24 +24,8 @@ def release(pkg, projects):
             edition=repo,
         )
     u = "https://api.github.com/repos/" + repo + "/releases/latest"
-    d = json.loads(
-        sp.check_output(
-            [
-                "curl",
-                "-q",
-                "--proto",
-                "=https",
-                "--max-time",
-                "16",
-                "-fsS",
-                "--max-filesize",
-                "8500000",
-                u,
-            ],
-            stderr=sp.DEVNULL,
-            timeout=19,
-        )
-    )
+    import listings
+    d=listings.release(u,session if session is not None else {})
     assert not d["draft"] and not d["prerelease"]
     a = asset([a for a in d["assets"] if a["state"] == "uploaded" and re.fullmatch(pattern, a["name"])],CONFIG)
     sha = (a["digest"] or "").removeprefix("sha256:")

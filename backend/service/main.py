@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import *
 
-VERSION = "3.1.8"
+VERSION = "3.1.9"
 
 
 def ready():
@@ -39,6 +39,13 @@ def ready():
 
             check(source["asset"])
             need(source["edition"] and "|" not in source["edition"], "edition")
+    import ipaddress
+    for field in ("homeLan","homeClient"):
+        if CONFIG.get(field):
+            ip=ipaddress.IPv4Address(CONFIG[field])
+            need(str(ip)==CONFIG[field] and any(ip in ipaddress.ip_network(n) for n in
+                 ("192.168.0.0/16","10.0.0.0/8","172.16.0.0/12")), "private LAN IPv4 required")
+    limits()
     for ch in CONFIG.get("channels", []):
         need(
             ch["source"] in ("Telegram", "Other Telegram", "RockMods")
@@ -99,7 +106,7 @@ def main(args):
                     version=VERSION, target=target_id(),
                     protocol=2,
                     enabled=(R / "enabled").exists(),
-                    profiles=len(CONFIG["apps"]),
+                    profiles=len(CONFIG["apps"]),lastCheck=read(R/"last-check.json"),
                     channels=len(CONFIG.get("channels", [])),
                     suspended=budget.get("suspended", False),
                     cooldown=max(0, int(budget.get("until", 0) - time.time())),
