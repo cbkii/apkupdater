@@ -37,7 +37,7 @@ def can_roll(source, spec, rule):
                 and not rule["only"] and not rule["prefer"])
 
 
-def release(obj, responses, rolling=False):
+def release(obj, responses, rolling=False,row=None):
     page = check(obj)
     repo, tag, name = (obj[k] for k in ("repo", "tag", "file"))
     endpoint = (
@@ -47,7 +47,15 @@ def release(obj, responses, rolling=False):
         + ("tags/" + segment(tag) if tag else "latest")
     )
     import listings
-    data=listings.release(endpoint,responses)
+    info={}
+    if row and row.get("releaseRule"):
+        import releases
+        def matching(files):
+            try:return [resolve(files,name,rolling and not tag)]
+            except ValueError:return []
+        info,data,a=releases.github(row,repo,responses,matching,tag)
+    else:
+        data=listings.release(endpoint,responses)
     actual = data["tag_name"]
     if data["draft"] or not actual or tag and actual != tag:
         raise ValueError("release")
@@ -68,7 +76,7 @@ def release(obj, responses, rolling=False):
         sha=sha,
         url=url,
         page=page,
-        edition=repo,
+        edition=repo, **({"releaseInfo":info} if info else {}),
         stamp=a["updated_at"],
     )
 

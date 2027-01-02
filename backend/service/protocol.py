@@ -1,7 +1,7 @@
 import subprocess as sp, base64, contextlib, datetime, hashlib, io, json, re, shutil, time, zipfile, tempfile
 from pathlib import Path
 from common import *
-import assets, metadata, routes, variants, management, discovery
+import releases, upstream, assets, metadata, routes, variants, management, discovery
 
 discovery.activate()
 from free_links import approved_mirror
@@ -27,6 +27,20 @@ def effective_policy():
 
 
 def accept(req):
+    if "releaseTable" in req:
+        table=req["releaseTable"]
+        need(isinstance(table,list) and 0<len(table)<=128,"release table")
+        for rule in table:releases.validate(rule)
+        req=dict(req)
+        req.pop("releaseTable")
+        rows={}
+        for pkg,row in req["items"].items():
+            if "releaseRule" in row:
+                ref=row["releaseRule"]
+                need(type(ref)==int and 0<=ref<len(table),"release reference")
+                row=dict(row,releaseRule=table[ref])
+            rows[pkg]=row
+        req["items"]=rows
     need(req.get("schema") == 2 and set(req)-{"device"} == {"schema", "base", "items"}, "version")
     st = effective_policy()
     channelKeys = {channels.identity(c):c.get("pilotPkg") for c in CONFIG.get("channels", [])}
@@ -44,11 +58,12 @@ def accept(req):
         need(pkg in packages or set(row["sources"]) <= {"Direct asset"}, "profile")
         need(re.fullmatch("[a-f0-9]{64}|", row.get("signer", "")), "signer")
         need(
-            set(row) - variants.FIELDS - {"links", "signer", "individual", "behaviour"}
+            set(row) - variants.FIELDS - {"links", "signer", "individual", "behaviour", "releaseRule"}
             == {"sources", "only", "ignore", "prefer", "skip", "code", "history"},
             "fields",
         )
         variants.validate(row)
+        if "releaseRule" in row:releases.validate(row["releaseRule"])
         need(row.get("behaviour","batch") in ("monitor","manual","batch","preload"),"behaviour")
         need(
             isinstance(row["sources"], list)
@@ -412,7 +427,7 @@ def recover(token, request):
 
 def brief():
     state=effective_policy()
-    return dict(schema=2,smart=2,compact=True,recovery=True,limits=limits(),lastCheck=health(),target=target_id(),packages=packages,
+    return dict(schema=2,smart=2,releaseRules=True,upstream2=True,compact=True,recovery=True,limits=limits(),lastCheck=health(),target=target_id(),packages=packages,
                 compareInstalled=[pkg for pkg,profile in CONFIG["apps"].items()
                                   if profile.get("baseline") and profile.get("edition")],
                 token=state.get("token",""),
@@ -455,6 +470,9 @@ def handle(command, out):
                 and v.get("target",target_id())==target_id() and state.get("target")==target_id()
                 and permitted(rules[v["pkg"]],v["source"],v["edition"],v["sha"],v["link"])
                 and variants.allowed(rules[v["pkg"]],v.get("variant",""))][:100]
+        elif re.fullmatch("upstream2 [A-Za-z0-9_-]{10,12000}",command):
+            raw=command.split()[1]
+            res=upstream.query(json.loads(base64.urlsafe_b64decode(raw+"="*(-len(raw)%4))))
         elif command in ("profiles2","profiles3"):
             res=brief()
             if command=="profiles2":
@@ -695,6 +713,8 @@ def catalog(token, only="", background=False, request=None):
                 if not permitted(row, src, label, link=link):
                     return
                 key = digest([pkg, src, label, kind, arg])
+                if kind in ("project","github") and row.get("releaseRule"):
+                    key=digest([key,row["releaseRule"],row["code"],row.get("installedName")])
                 if kind == "telegram":
                     # The numeric ID, never a title or a handle, owns this job.
                     stable = digest([pkg, src, "telegram", arg["id"]])
@@ -803,6 +823,7 @@ def catalog(token, only="", background=False, request=None):
                     result=proof(pkg,row,src,label,prior["link"],prior["sha"],prior["date"],p,ledger)
                     if kind=="rock" and prior.get("listing"):
                         result["listing"]=prior["listing"]
+                    if prior.get("releaseInfo"):result["releaseInfo"]=prior["releaseInfo"]
                     if prior.get("channel"):
                         result["channel"]=prior["channel"]
                     answers[key]=dict(result,pkg=pkg)
@@ -878,12 +899,15 @@ def catalog(token, only="", background=False, request=None):
             need(shutil.disk_usage(CACHE).free > cfg["reserveMiB"]*1048576, "low disk space")
             if kind in ("github", "project"):
                 if kind == "github":
-                    if assets.can_roll(src, arg, row):
+                    if row.get("releaseRule"):
+                        a=assets.release(arg,session,rolling=assets.can_roll(src,arg,row),row=row)
+                        link,stamp=a["page"],a["stamp"]
+                    elif assets.can_roll(src, arg, row):
                         a=assets.release(arg,session,rolling=True)
                         link,stamp=a["page"],a["stamp"]
                     else: link, stamp, a = acquisition.github(arg, session)
                 else:
-                    a = projects.release(pkg, {pkg: arg}, session)
+                    a = projects.release(pkg, {pkg: arg}, session, row=row) if row.get("releaseRule") else projects.release(pkg, {pkg: arg}, session)
                     link, stamp = a["page"], a["stamp"]
                 if not permitted(row, src, label, a["sha"], link):
                     job.update(next=0, error="")
@@ -1082,6 +1106,13 @@ def catalog(token, only="", background=False, request=None):
                 stage = "verification"
                 result = proof(pkg, row, src, label, link, sha, stamp, p, ledger)
                 answers[key] = dict(result, pkg=pkg)
+                if kind in ("project","github") and a.get("releaseInfo"):
+                    meta=a["releaseInfo"]
+                    if variants.progression(meta["version"],result.get("version",""))==0:
+                        answers[key]["releaseInfo"]=dict(meta,version=result["version"])
+                    else:
+                        answers[key]["issue"]="Manifest and release version disagree"
+                        answers[key]["releaseInfo"]=dict(meta,blocked=answers[key]["issue"])
                 job["failures"]=0
                 job.pop("queuedAt",None)
                 job.update(success=now, next=0, error="", link=link, sha=sha, version=version,assessment=assessment)
@@ -1111,6 +1142,7 @@ def catalog(token, only="", background=False, request=None):
                     "Free link unconfirmed · wait for a refreshed post",
                     "multiple advertised digests",
                     "Select a compatible project asset",
+                    "No compatible release under current rules",
                     "Exact or unique versioned asset unavailable",
                 )
                 else type(exc).__name__
@@ -1187,6 +1219,8 @@ def catalog(token, only="", background=False, request=None):
             if state.get("installedName"):
                 offer["eligibility"] = variants.classify(state, offer, TEST, preferences=False)
                 offer["decision"] = variants.classify(state, offer, TEST)
+                if offer["decision"]=="Upgrade" and not releases.permits(state,offer):
+                    offer["decision"]="Alternative"
             else:
                 offer.pop("eligibility", None)
                 offer.pop("decision", None)

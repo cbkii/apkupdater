@@ -8,5 +8,5 @@ data class GitHubRelease(
     val tag_name: String,
     val author: GitHubAuthor,
     val body: String? = "",
-    val published_at: String? = null
+    val published_at: String? = null, val draft:Boolean=false
 )

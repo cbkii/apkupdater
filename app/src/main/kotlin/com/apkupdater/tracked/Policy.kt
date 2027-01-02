@@ -19,12 +19,16 @@ data class Rule(
     val sourceOverrides:Set<String> = emptySet(),
     val behaviour:String=inherited, val installer:String=inherited,
     val preferredVariant:String="", val onlyVariant:String="", val variantName:String="",
+    val release:ReleaseRule?=null,val upstream:String="",val declined:Set<String> = emptySet(),
     val excludedVariants:Set<String> = emptySet(), val preferredSource:String="", val onlySource:String=""
 )
 data class Group(val packages:Set<String> = emptySet(), val rule:Rule=Rule())
 data class Book(val schema:Int=2, val groups:Map<String,Group> = emptyMap(),
     val apps:Map<String,Rule> = emptyMap(),val order:List<String> = feeds, val disabled:Set<String> = emptySet(),val individual:Boolean=false, val behaviour:String="Update All",
-    val smart:Map<String,SmartRule> = initialSmart()) {
+    val smart:Map<String,SmartRule> = initialSmart(),val releases:ReleaseRule=ReleaseRule()) {
+    fun releaseFor(pkg:String)=rules(pkg).lastOrNull{it.release!=null}?.release?:releases
+    fun releaseOrigin(pkg:String)=if(apps[pkg]?.release!=null)"App" else
+        groups.entries.lastOrNull{pkg in it.value.packages && it.value.rule.release!=null}?.key?:"Global"
     fun behaviourFor(pkg:String)=rules(pkg).lastOrNull{it.behaviour!=inherited}?.behaviour ?: behaviour
     fun installerFor(pkg:String)=rules(pkg).lastOrNull{it.installer!=inherited}?.installer
     fun withSettings(pkgs:Set<String>,change:(Rule)->Rule):Book =
@@ -81,6 +85,7 @@ data class Book(val schema:Int=2, val groups:Map<String,Group> = emptyMap(),
         return last.copy(smart=first.smart+last.smart,groups=first.groups+last.groups,apps=first.apps+last.apps,order=last.order,disabled=first.disabled+last.disabled)
     }
     fun validate():Book {
+        releases.validate()
         require(smart.size<=64)
         smart.forEach { (name,rule)->
             require(name.isNotBlank() && name.length<=64 && name.none(Char::isISOControl) && name!="Unclassified")
@@ -94,6 +99,8 @@ data class Book(val schema:Int=2, val groups:Map<String,Group> = emptyMap(),
         }
         require(apps.keys.all(::validPackage))
         (apps.values+groups.values.map {it.rule}).forEach {r ->
+            r.release?.validate()
+            require(r.declined.size<=32 && (r.declined+listOfNotNull(r.upstream.takeIf{it.isNotEmpty()})).all{validRepo(it)})
             require(r.behaviour in behaviours+inherited && r.installer in installerOptions+inherited)
             require(r.mode in modes && (r.allow+r.deny+r.order+r.sourceOverrides).all(Channels::valid))
             require(r.excludedVariants.size<=80 && r.variantName.length<=100)
@@ -214,7 +221,14 @@ object Policies {
     }
     val epoch=kotlinx.coroutines.flow.MutableStateFlow(0L)
     fun changed(){epoch.value++}
+    internal fun linkedGithub(pkg:String)=storePrefs?.customGitRepos?.get()?.firstOrNull{
+        it.installedPackageName==pkg && it.platform==com.apkupdater.data.github.GitProvider.GITHUB
+    }?.let{it.user+"/"+it.repo}.orEmpty()
+    fun canDiscover(pkg:String)=pkg in following && pkg in installed && inventoryVersions[pkg]?.disabled==false &&
+        allows(pkg,"GitHub")
+    internal fun inventoryApp(pkg:String)=inventoryVersions[pkg]
     fun init(c:Context){
+        Upstreams.init(c)
         load(c.getSharedPreferences("tracked",Context.MODE_PRIVATE))
         Evidence.init(c)
     }
@@ -310,7 +324,16 @@ object Policies {
         if(current!=null && (u.oldVersionCode>0 && current.versionCode!=u.oldVersionCode ||
             u.oldVersion.isNotBlank() && current.version!=u.oldVersion))return false
         val offer=u.reviewOffer
+        val mode=book.releaseFor(pkg)
+        val meta=offer?.metadata()?:u.releaseMeta?:ReleaseMeta(u.version.orEmpty(),notes=u.whatsNew.orEmpty(),file=(u.link as? com.apkupdater.data.ui.Link.Url)?.link.orEmpty().substringAfterLast('/'),abi=u.arch.orEmpty(),preview=u.isPreRelease)
+        if(!mode.accepts(meta,u.oldVersion.orEmpty()))return false
         if(offer==null){
+            if(u.source.name=="GitHub"){
+                val selected=linkedGithub(pkg).ifBlank{book.apps[pkg]?.upstream.orEmpty()}
+                if(selected.isNotBlank() && !meta.repo.equals(selected,true))return false
+                if(meta.automatic && !Upstreams.confirmed(pkg).equals(meta.repo,true))return false
+                if(meta.repo.isNotBlank() && meta.repo.lowercase() in book.apps[pkg]?.declined.orEmpty())return false
+            }
             if(rules.any{it.onlyVariant.isNotBlank() || it.preferredVariant.isNotBlank() || it.excludedVariants.isNotEmpty()})return false
             if(pkg in managed && baseline(pkg)?.variant?.isNotEmpty()==true)return false
             return standardUpgrade(u)

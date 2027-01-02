@@ -73,7 +73,7 @@ activate(read(R/"feedback.json").get("device"))
 def target_id():
     return str(CONFIG.get("sdk",35)) + "/" + ",".join(CONFIG.get("abi",[]))
 
-VERSION = "3.1.16"
+VERSION = "3.1.17"
 
 def base_limits():
     defaults = dict(freshSeconds=(1800, 0, 1800), reserveMiB=(1536, 512, 32768),

@@ -1,4 +1,5 @@
 package com.apkupdater.repository
+import com.apkupdater.tracked.*
 
 import android.os.Build
 import android.os.SystemClock
@@ -51,13 +52,32 @@ class FdroidRepository(
             entry.packageName to if(foss && signed)setOf("OPEN","INDEX") else setOf("INDEX")
         }
         com.apkupdater.tracked.Evidence.catalogue(source.name,byId.mapValues{it.value.lastUpdateTime},hits)
-        val updates = data.apps
-            .asSequence()
-            .filter { appNames.contains(it.packageName) }
-            .filter { filterSignature(apps.getApp(it.packageName)!!, it) }
-            .map { FdroidUpdate(data.packages[it.packageName]!![0], it) }
-            .filter { it.apk.versionCode > apps.getVersionCode(it.app.packageName) }
-            .parseUpdates(apps)
+        val updates=data.apps.asSequence().filter {it.packageName in appNames}.mapNotNull { entry->
+            val pkg=entry.packageName
+            val app=apps.getApp(pkg)?:return@mapNotNull null
+            if(!Policies.allows(pkg,source.name))return@mapNotNull null
+            val rule=Policies.book.releaseFor(pkg)
+            val packages=data.packages[pkg].orEmpty()
+            if(Policies.canDiscover(pkg)) Upstreams.index(pkg,source.name,entry.sourceCode.orEmpty(),hits[pkg]?.contains("OPEN")==true)
+            if(!filterSignature(app,entry))return@mapNotNull null
+            val rows=packages.map{apk->
+                val item=FdroidUpdate(apk,entry)
+                val blocked=when{
+                    apk.minSdkVersion>api || !filterArch(item)->"Device mismatch"
+                    !apk.signer.isNullOrBlank() && app.signatureSha256.isNotEmpty() && !app.signatureSha256.equals(apk.signer,true)->"Signer mismatch"
+                    apk.versionCode<=app.versionCode->"Not a higher Android build"
+                    else->""
+                }
+                ReleaseMeta(apk.versionName,entry.name,file=apk.apkName,abi=apk.nativecode.joinToString(),
+                    code=apk.versionCode,published=apk.added/1000,latest=entry.suggestedVersionCode==apk.versionCode.toString(),
+                    group=apk.versionName,score=assetScore(apk.apkName,arch.toList()),blocked=blocked) to item
+            }
+            val meta=rows.map{it.first}
+            val choice=rule.pick(meta,app.version)
+            Upstreams.record(pkg,source.name,meta,choice)
+            if(choice==null)return@mapNotNull null
+            rows.first{it.first===choice}.second.toAppUpdate(app,source,url).copy(releaseMeta=choice.copy(selectedBy=rule))
+        }.toList()
         emit(updates)
     }.catch {
         Log.e("FdroidRepository", "Error looking for updates.", it)

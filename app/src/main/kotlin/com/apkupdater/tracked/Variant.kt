@@ -13,14 +13,22 @@ data class InstalledEdition(
 
 private val numeric = Regex("""(?i)(?<![a-z0-9])v?(\d+(?:\.\d+)*)(?!\d)""")
 private val train = Regex("""(?i)(?:^|[^a-z])(alpha|beta|nightly|preview|canary|rc|dev)(?![a-z])""")
-private fun String.track() = train.find(this)?.groupValues?.get(1)?.lowercase() ?: "stable"
-private fun String.parts() = numeric.find(this.take(160))?.groupValues?.get(1)?.split('.')?.map { it.trimStart('0').ifEmpty{"0"} }
+internal fun String.track() = train.find(this)?.groupValues?.get(1)?.lowercase() ?: "stable"
+internal fun versionParts(value:String) = numeric.find(value.take(160))?.groupValues?.get(1)?.split('.')?.map { it.trimStart('0').ifEmpty{"0"} }
 
 // Compare components as decimal strings. No floating point, lexicographic or overflow shortcuts.
 internal fun progression(old:String, next:String):Int? {
-    val a=old.parts() ?: return null
-    val b=next.parts() ?: return null
     if(old.track()!=next.track())return null
+    val delta=compareNumbers(old,next)
+    if(delta!=0 || old.track()=="stable")return delta
+    val seq=Regex("""(?i)(alpha|beta|nightly|preview|canary|rc|dev)[ ._-]*(\d+)""")
+    val x=seq.find(old)?.groupValues?.get(2)?.toLongOrNull()?:return 0
+    val y=seq.find(next)?.groupValues?.get(2)?.toLongOrNull()?:return 0
+    return y.compareTo(x)
+}
+internal fun compareNumbers(old:String, next:String):Int? {
+    val a=versionParts(old) ?: return null
+    val b=versionParts(next) ?: return null
     if(a.size==1 && b.size>1 || b.size==1 && a.size>1)return null
     for(i in 0 until maxOf(a.size,b.size)){
         val x=a.getOrNull(i)?:"0"
@@ -72,11 +80,13 @@ fun classify(o:Offer, base:InstalledEdition, rules:List<Rule>):ResultKind {
 
 // A publisher can replace a build in place. Do not break a tie using date or source rank.
 fun upgrades(rows:List<Offer>,base:InstalledEdition,rules:List<Rule>):List<Offer>{
-    val candidates=rows.filter{classify(it,base,rules)==ResultKind.Upgrade}
+    val candidates=rows.filter{classify(it,base,rules)==ResultKind.Upgrade &&
+        Policies.book.releaseFor(it.pkg).accepts(it.metadata(),base.name)}
     return candidates.filter { candidate->
         candidates.none{other->candidate.code==other.code && candidate.revision!=other.revision ||
             candidate.variantId!=other.variantId ||
-            candidate.code>other.code && progression(other.version,candidate.version)?.let{it<0}==true}
+            candidate.code>other.code && progression(other.version,candidate.version)==-1 ||
+            candidate.code<other.code && progression(other.version,candidate.version)==1}
     }
 }
 

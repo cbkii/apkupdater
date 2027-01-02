@@ -1,10 +1,11 @@
 # APKUpdater roadmap
 
+Item 9, release maturity, is in Preview 20. See [Versions & releases](USER_GUIDE.md#versions--releases) for branch locks, channel matching, minimum age, deferral and provider limits.
+
 The items below await separate approval. The current preview keeps installer choice, source bans and local policy checks in effect throughout acquisition.
 
 | Future work | Intended behaviour | Dependencies | Acceptance test |
 | --- | --- | --- | --- |
-| 9 · Release maturity | Select stable or preview branches and delay a release for a chosen interval. | Reliable publication dates, channel identifiers and a clock policy | Switching branches never silently downgrades an app. A deferred build stays out of Update All until its due time. |
 | 10 · Trusted publishers | Maintain owner-approved publisher identities and certificate histories separately from ordinary match history. | Android signing lineages, verified installation receipts, revocation UX | Rotation and unrelated resigning produce distinct evidence. Revocation takes effect offline. |
 | 11 · Obtainium imports | Preview and map supported exports into editable, reusable source templates. | Versioned adapter, explicit unsupported-option handling | Dry runs and round trips preserve exclusions. No imported script, credential or provider is activated. |
 | 12 · Share source | Offer source discovery for a shared release URL. | Intent routing and canonical provider identifiers | A shared post previews the exact proposed subscription. Cancel leaves configuration unchanged. |
@@ -15,3 +16,5 @@ The items below await separate approval. The current preview keeps installer cho
 ## Implementation references
 
 The preview used [Obtainium's install coordinator](https://github.com/ImranR98/Obtainium/blob/6d104b8a485e03a9c6d9ef8b6986f55b5291cc2e/lib/providers/apps_provider_install.dart) as a reference for separating parallel file preparation from installer dispatch and installing the updater last. The [ABI selector](https://github.com/ImranR98/Obtainium/blob/6d104b8a485e03a9c6d9ef8b6986f55b5291cc2e/lib/services/apk_filter_service.dart) informed ordered ABI preferences with universal fallback. Its [version reconciliation](https://github.com/ImranR98/Obtainium/blob/6d104b8a485e03a9c6d9ef8b6986f55b5291cc2e/lib/services/version_service.dart) informed separating display versions from installable Android codes. APKUpdater independently rechecks bytes, identity and policy at handoff.
+
+The [Obtainium source at the reviewed revision](https://github.com/ImranR98/Obtainium/tree/6d104b8a485e03a9c6d9ef8b6986f55b5291cc2e/lib) informed release-history selection, source-specific metadata, architecture filtering and manifest reconciliation. APKUpdater applies its own installed-variant and provider rules before ranking.

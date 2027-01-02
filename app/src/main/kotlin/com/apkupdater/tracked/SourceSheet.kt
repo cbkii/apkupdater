@@ -327,6 +327,19 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
                             Text("Edit priority, behaviour and installer",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.bodySmall)
                         }
                     }
+                    var versions by remember{mutableStateOf(false)}
+                    val book=Policies.book
+                    ReleaseEntry(book.releaseOrigin(pkg)+" · "+book.releaseFor(pkg).summary(),!busy){versions=true}
+                    if(versions)ReleaseEditor(name,rule.release,book.copy(apps=book.apps-pkg).releaseFor(pkg),pkg,rule,
+                        dismiss={versions=false}){release,updated->
+                        versions=false
+                        val next=(updated?:rule).copy(release=release)
+                        if((Policies.book.apps[pkg]?:Rule())!=rule)message="Preferences changed. Reopen to review."
+                        else {
+                            update(pkg,next)
+                            if(rule.upstream!=next.upstream || rule.declined!=next.declined)Upstreams.pending(pkg)
+                        }
+                    }
                     if(!busy)AppGroups(pkg,Policies.book){next->
                         runCatching { Policies.save(next) }.onSuccess { revision++;snapshot=store.cache() }
                             .onFailure { message="Could not save this correction" }
@@ -367,7 +380,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
                             }
                     }
                 }
-                val issues=health(rows,store.cacheTime(),store::skipped)
+                val issues=health(rows,store.cacheTime(),store::skipped)+Upstreams.health(pkg)
                 if(rows.isNotEmpty()){
                     HorizontalDivider()
                     Text("Compare releases · ${rows.size}",style=MaterialTheme.typography.titleMedium)

@@ -1,6 +1,8 @@
 # APKUpdater [![](https://github.com/rumboalla/apkupdater/workflows/Android%20Build/badge.svg)](https://github.com/rumboalla/apkupdater/actions?query=workflow%3A%22Android+Build%22)
 
-## Native preview 19
+## Native preview 20
+
+Open **Apps → an app → Versions & releases** to follow the installed channel, wait for a release to mature or stay one minor line behind. Preview filters against saved examples and review suggested GitHub projects without enabling another source. The optional [Debian companion](backend/README.md) supports bounded repository lookups and historical project checks. [Version rules and limitations](USER_GUIDE.md#versions--releases)
 
 On a paired phone use **Home → Manage Custom Server** for live status, per-app acquisition, channel switches and priorities, evidence-based publisher suggestions, Telegram search names, mirror outcomes and host-bounded cache and browser settings. Choose **Home Wi-Fi and routing** to save your router and prefix, test the preferred connection and see when the app will use Tailscale. The tile and **Check updates** both open the normal Updates workflow. RockMods listings now show advertised editions, matching download details and file sizes where available. See [the phone guide](USER_GUIDE.md) and [Debian setup](backend/README.md).
 

@@ -1,6 +1,7 @@
 package com.apkupdater.repository
 
 import android.net.Uri
+import com.apkupdater.tracked.*
 import android.os.Build
 import android.util.Log
 import com.apkupdater.BuildConfig
@@ -99,50 +100,37 @@ class GitHubRepository(
         errorWarned.set(false)
         val tally = FailureTally()
         val checks = mutableListOf<Flow<List<AppUpdate>>>()
-        if (apps.any { it.packageName == BuildConfig.APPLICATION_ID }) checks.add(selfCheck(tally))
-        val allApps = loadAllApps()
-
+        if (apps.any { it.packageName == BuildConfig.APPLICATION_ID && !it.disabled }) checks.add(selfCheck(tally))
+        val allApps = loadAllApps().toMutableList()
+        val known=allApps.mapTo(hashSetOf()){it.packageName}
+        val discovered=mutableMapOf<String,String>()
+        val mapped=prefs.customGitRepos.get().filter{it.platform==GitProvider.GITHUB}.map{it.installedPackageName}.toSet()
+        Upstreams.discover(apps.filter{!it.disabled && (it.packageName !in known || !Policies.book.apps[it.packageName]?.upstream.isNullOrBlank())})
+        for(app in apps){
+            val pkg=app.packageName
+            if(!Policies.canDiscover(pkg) || pkg in mapped)continue
+            val explicit=Policies.book.apps[pkg]?.upstream.orEmpty()
+            val repo=explicit.ifBlank{if(pkg in known)"" else Upstreams.confirmed(pkg)}
+            if(validRepo(repo)){
+                if(explicit.isBlank()){
+                    val proof=Upstreams.leads(pkg).singleOrNull{it.verified && it.repo==repo}?:continue
+                    discovered[pkg]=assetFamily(proof.filename).takeIf{it.isNotBlank()}?:continue
+                }
+                val existing=allApps.firstOrNull{it.packageName==pkg && "${it.user}/${it.repo}".equals(repo,true)}
+                allApps.removeAll{it.packageName==pkg}
+                allApps+=existing?:GitHubApp(pkg,repo.substringBefore('/'),repo.substringAfter('/'))
+            }
+        }
         allApps.forEach { app ->
             if (app.packageName != BuildConfig.APPLICATION_ID) {
                 val installedApp = apps.find { it.packageName == app.packageName }
-                if (installedApp != null) {
+                if (installedApp != null && !installedApp.disabled &&
+                    ("${app.user}/${app.repo}".lowercase() !in Policies.book.apps[app.packageName]?.declined.orEmpty())) {
                     checks.add(checkApp(
                         apps, app.user, app.repo, app.packageName, installedApp.version,
-                        app.extra, app.releaseNameFilter, app.releaseInclude, app.releaseExclude, tally
+                        app.extra, app.releaseNameFilter, app.releaseInclude, app.releaseExclude, tally, discovered[app.packageName]
                     ))
-                } else if (app.packageName.contains("/")) {
-                    // Custom repo — try fuzzy name match against installed apps
-                    // The substring tests need a name of some length: every string contains "",
-                    // so an app with an empty label matched every unlinked repository, and a
-                    // two-letter one matched far too many.
-                    val fuzzyMatch = apps.find { installed ->
-                        val name = installed.name.trim()
-                        name.isNotEmpty() && (
-                            name.equals(app.repo, ignoreCase = true) ||
-                            name.replace(" ", "").equals(app.repo, ignoreCase = true) ||
-                            (name.length >= 3 && (
-                                app.repo.contains(name, ignoreCase = true) ||
-                                name.contains(app.repo, ignoreCase = true)
-                            ))
-                        )
-                    }
-                    if (fuzzyMatch != null) {
-                        val known = GitHubApps.find {
-                            it.user.equals(app.user, true) &&
-                                it.repo.equals(app.repo, true) &&
-                                it.packageName == fuzzyMatch.packageName
-                        }
-                        checks.add(checkApp(
-                            apps, app.user, app.repo, fuzzyMatch.packageName, fuzzyMatch.version,
-                            app.extra ?: known?.extra,
-                            app.releaseNameFilter ?: known?.releaseNameFilter,
-                            app.releaseInclude,
-                            app.releaseExclude,
-                            tally
-                        ))
-                    }
-                    // If no match found, skip — user needs to link the repo to an installed app in Settings
-                }
+                } // Unlinked repositories require an explicit package match.
             }
         }
 
@@ -229,7 +217,9 @@ class GitHubRepository(
         // hears about this app's own updates, and nobody could report that to us either. One
         // extra call per check, out of the sixty an hour an unauthenticated address gets, is
         // cheap insurance for that.
+        if(!Policies.allows(BuildConfig.APPLICATION_ID,"GitHub")){emit(emptyList());return@flow}
         val listed = service.getReleases().filter { filterPreRelease(it) }
+        if(!Policies.allows(BuildConfig.APPLICATION_ID,"GitHub")){emit(emptyList());return@flow}
         val latest = latestRelease(SELF_USER, SELF_REPO)
         val releases = (listed + listOfNotNull(latest))
             .distinctBy { it.tag_name }
@@ -243,6 +233,9 @@ class GitHubRepository(
             return@flow
         }
         val versions = getVersions(newest.name)
+        val candidates=newest.assets.filter{it.browser_download_url.endsWith(".apk",true)}
+        val apk=uniqueAsset(candidates,Build.SUPPORTED_ABIS.toList()){it.browser_download_url.substringAfterLast('/')}
+        if(apk==null){emit(emptyList());return@flow}
 
         if (versions.second > BuildConfig.VERSION_CODE.toLong()) {
             emit(listOf(AppUpdate(
@@ -253,7 +246,7 @@ class GitHubRepository(
                 versionCode = versions.second,
                 oldVersionCode = BuildConfig.VERSION_CODE.toLong(),
                 source = GitHubSource,
-                link = Link.Url(newest.assets[0].browser_download_url, newest.assets[0].size),
+                link = Link.Url(apk.browser_download_url, apk.size),
                 whatsNew = newest.body.orEmpty(),
                 // This fork's own releases, not the parent project's — the link pointed at
                 // rumboalla, where the tag being named does not exist.
@@ -279,19 +272,18 @@ class GitHubRepository(
         releaseNameFilter: Regex? = null,
         releaseInclude: String = "",
         releaseExclude: String = "",
-        tally: FailureTally? = null
+        tally: FailureTally? = null,
+        family:String?=null
     ) = flow {
-        val releases = releaseCandidates(
-            user, repo, packageName, extra, releaseNameFilter, releaseInclude, releaseExclude
-        )
-        // The HIGHEST version among the candidates, never the first one GitHub happened to
-        // return. The list endpoint is ordered by created_at, and GitHub's own documentation
-        // says that is "the date of the commit used for the release, and not the date when the
-        // release was drafted or published" — so a release cut from an older commit, or drafted
-        // weeks before it was published, sorts into the middle of the list. Taking [0] was
-        // trusting an order that was never promised.
-        val newest = releases.maxWithOrNull { a, b -> compareVersionNames(a.tag_name, b.tag_name) }
-
+        val rule=Policies.book.releaseFor(packageName)
+        val releases = candidates(user, repo,packageName,rule,extra,releaseNameFilter,releaseInclude,releaseExclude).map{row->
+            if(family==null)row else Triple(row.first.copy(automatic=true,
+                blocked=if(assetFamily(row.first.file)!=family)"Different file family" else row.first.blocked),row.second,row.third)
+        }
+        val winner=rule.pick(releases.map{it.first},currentVersion)
+        if(apps!=null && Policies.allows(packageName,"GitHub"))Upstreams.record(packageName,"GitHub",releases.map{it.first},winner)
+        val choice=releases.firstOrNull{it.first===winner}
+        val newest=choice?.second
         // One line per repository, so that `Copy App Logs` answers "why does it still show the
         // old version?" outright. Without it, 154 could only be diagnosed by reading the source.
         Log.i(
@@ -305,17 +297,17 @@ class GitHubRepository(
         // so an app whose versionName is "v1.4.2" lost to the tag "v1.4.2" and was offered its
         // own version for ever.
         // compareVersionNames, not Version alone, since build 184: see there for 2.4.0-261013.
-        if (newest != null && compareVersionNames(newest.tag_name, currentVersion) > 0) {
+        if (newest != null && winner!=null && Policies.allows(packageName,"GitHub")) {
             val app = apps?.getApp(packageName)
             emit(listOf(AppUpdate(
                 name = repo,
                 packageName = packageName,
-                version = newest.tag_name,
+                version = winner.version, releaseMeta=winner.copy(selectedBy=rule),
                 oldVersion = app?.version ?: "?",
                 versionCode = 0L,
                 oldVersionCode = app?.versionCode ?: 0L,
                 source = GitHubSource,
-                link = findApkAssetArch(newest.assets, extra).let { Link.Url(it.browser_download_url, it.size) },
+                link = choice.third.let { Link.Url(it.browser_download_url, it.size) },
                 whatsNew = newest.body.orEmpty(),
                 iconUri = if (app == null) Uri.parse(newest.author.avatar_url) else Uri.EMPTY,
                 sourceUrl = "https://github.com/$user/$repo/releases/tag/${newest.tag_name}",
@@ -343,73 +335,42 @@ class GitHubRepository(
         Pair(version, versionCode)
     }.getOrDefault(Pair(name, 0L))
 
-    /**
-     * The releases worth considering for one repository. Two endpoints, because neither one is
-     * complete on its own:
-     *
-     * - `/releases` can OMIT a published release. `anilbeesetti/nextplayer` v0.18.0 was published
-     *   on 2026-09-14 with five APKs and was still absent from all 43 entries that list returned
-     *   a day later, while `/releases/latest` answered v0.18.0 at once. Verified against the live
-     *   API on 2026-09-15.
-     * - `/releases/latest` is defined as the newest non-draft, non-prerelease release, so it can
-     *   never show a pre-release and it answers 404 for a repository that has nothing else.
-     *
-     * Cost matters here: an address without a personal token gets 60 GitHub requests an hour,
-     * and this runs once per catalogued app the user has installed.
-     *
-     * - Pre-releases ignored (the default): ONE call, `/releases/latest`, which is exactly the
-     *   question being asked. The list is fetched only in the rare case where that release
-     *   carries no APK, e.g. the author published the notes before uploading the files.
-     * - Pre-releases wanted: TWO calls, merged. This is precisely what build 154 got wrong — the
-     *   whole `/releases/latest` lookup sat behind `if (ignorePreRelease)`, so anyone who had
-     *   turned pre-releases ON stayed on the old list-only path and went on missing v0.18.0.
-     *   Such a user needs both: the list is the only place pre-releases appear, and
-     *   `/releases/latest` is the only place a stable release the list omits appears. A token in
-     *   Settings raises the budget to 5 000 an hour for anyone who feels the extra call.
-     */
-    private suspend fun releaseCandidates(
-        user: String,
-        repo: String,
-        packageName: String,
-        extra: Regex?,
-        releaseNameFilter: Regex? = null,
-        releaseInclude: String = "",
-        releaseExclude: String = ""
-    ): List<GitHubRelease> {
-        val latest = latestRelease(user, repo)
-        if (
-            prefs.ignorePreRelease.get() &&
-            latest != null &&
-            matchesReleaseFilter(latest.name, latest.tag_name, releaseNameFilter, releaseInclude, releaseExclude) &&
-            hasApkFor(latest.assets, extra)
-        ) {
-            return listOf(latest)
+    private suspend fun candidates(user:String,repo:String,pkg:String,rule:ReleaseRule,extra:Regex?,
+        filter:Regex?,include:String,exclude:String):List<Triple<ReleaseMeta,GitHubRelease,GitHubReleaseAsset>>{
+        fun allowed()=Policies.allows(pkg,"GitHub") && Policies.book.releaseFor(pkg)==rule &&
+            ("$user/$repo".lowercase() !in Policies.book.apps[pkg]?.declined.orEmpty())
+        if(!allowed())return emptyList()
+        val latest=latestRelease(user,repo)
+        if(!allowed())return emptyList()
+        val list=if(rule.strategy=="Publisher latest")emptyList() else try{service.getReleases(user,repo)}
+            catch(e:HttpException){if(latest==null || rule.history() || e.code() !in listOf(404,502,503))throw e else emptyList()}
+        if(!allowed())return emptyList()
+        val rows=list.map{if(latest!=null && it.tag_name==latest.tag_name)latest else it}
+        return (rows+listOfNotNull(latest)).distinctBy{it.tag_name}.filterNot{it.draft}.flatMap{r->
+            val tag=r.tag_name
+            if(!matchesReleaseFilter(r.name.orEmpty(),tag,filter,include,exclude))return@flatMap emptyList()
+            val apks=r.assets.filter{it.browser_download_url.endsWith(".apk",true) && filterExtra(it,extra)}
+            apks.ifEmpty{listOf(GitHubReleaseAsset(0,""))}.map{a->
+                val file=a.browser_download_url.substringAfterLast('/')
+                val abi=architectures(file)
+                val v=extractReleaseVersion(tag,file,r.name.orEmpty())
+                val meta=ReleaseMeta(v,r.name.orEmpty().take(240),tag,r.body.orEmpty().take(2048),file,
+                    edition=familyPattern(file),abi=abi.joinToString(),flavour=familyPattern(file),
+                    published=releaseTime(r.published_at),updated=releaseTime(a.updated_at),latest=tag==latest?.tag_name,
+                    preview=r.prerelease,group=tag,repo="$user/$repo",score=assetScore(file,Build.SUPPORTED_ABIS.toList()),
+                    blocked=when{
+                        file.isBlank()->"No matching APK"
+                        githubPath(a.browser_download_url).let{it.isNotBlank() && !it.equals("$user/$repo",true)}->"Repository moved · review mapping"
+                        v.isBlank()->"Conflicting version evidence"
+                        file.contains("fdroid",true) && apks.any{!it.browser_download_url.substringAfterLast('/').contains("fdroid",true)}
+                            && rule.filters.none{it.field=="Filename" && !it.exclude}->"Separate F-Droid edition"
+                        else->""
+                    })
+                Triple(meta,r,a)
+            }
         }
-
-        // `latest` is by definition never a pre-release, so filterPreRelease keeps it either way.
-        //
-        // Not filtered by tag prefix, although a repository that releases several apps mixes
-        // them here (husi and its plugins: `plugin-mieru-v3.38.1-0` beat `v2.3.2`). Tried for 187
-        // and checked against every catalogued repository: holding the list to the prefix of
-        // `latest` changed the pick for 14 of 370, and for half of them for the worse — Aptoide's
-        // and ente Auth's `latest` is another of their apps, Nextcloud's release candidates
-        // (`rc-`) vanished, and Standard Notes, Notesnook and Tuta lost every update. Such a
-        // repository gets a file filter in the catalogue instead, as husi does.
-        return (service.getReleases(user, repo) + listOfNotNull(latest))
-            .distinctBy { it.tag_name }
-            .filter { filterPreRelease(it) }
-            .filter { matchesReleaseFilter(it.name, it.tag_name, releaseNameFilter, releaseInclude, releaseExclude) }
-            .filter { hasApkFor(it.assets, extra) }
     }
 
-    /**
-     * `/releases/latest`, with its failures told apart instead of swallowed alike.
-     *
-     * 404 is an ordinary answer — this repository has no release that qualifies — and must not
-     * raise the snackbar that a 401 or a rate limit does. Everything else is logged, so that
-     * `Copy App Logs` can settle the next "it does not see the new version" report instead of
-     * leaving us to guess the way build 154 did.
-     */
     private suspend fun latestRelease(user: String, repo: String): GitHubRelease? = try {
         service.getLatestRelease(user, repo)
     } catch (c: CancellationException) {
@@ -428,74 +389,6 @@ class GitHubRepository(
     private fun filterPreRelease(release: GitHubRelease) = when {
         prefs.ignorePreRelease.get() && release.prerelease -> false
         else -> true
-    }
-
-    /**
-     * Whether this release has the APK [findApkAssetArch] would hand out — the same test, not a
-     * looser one. It used to accept any .apk while the card then picked only among those matching
-     * the catalogue's [extra] pattern, so a newest release without the wanted variant (say, no
-     * "freenet" build) became a card with an empty download link, and an older release that did
-     * have it was never considered.
-     */
-    private fun hasApkFor(assets: List<GitHubReleaseAsset>, extra: Regex?) =
-        findApkAssetArch(assets, extra).browser_download_url.isNotEmpty()
-
-    private fun findApkAssetArch(
-        assets: List<GitHubReleaseAsset>,
-        extra: Regex?
-    ): GitHubReleaseAsset {
-        val allApks = assets
-            .filter { it.browser_download_url.endsWith(".apk", true) }
-            .filter { filterExtra(it, extra) }
-
-        // Prefer non-fdroid variants — F-Droid builds use different signing keys
-        // which would cause "install copy" instead of "update" on regular-signed installs.
-        // Check filename only (not full URL) to avoid false matches on repo paths like fdroid/fdroidclient.
-        val nonFdroid = allApks.filter {
-            !it.browser_download_url.substringAfterLast('/').contains("fdroid", true)
-        }
-        val apks = if (nonFdroid.isNotEmpty()) nonFdroid else allApks
-
-        when {
-            apks.isEmpty() -> return GitHubReleaseAsset(0L, "")
-            apks.size == 1 -> return apks.first()
-            else -> {
-                // Try to match exact arch
-                Build.SUPPORTED_ABIS.forEach { arch ->
-                    apks.forEach { apk ->
-                        if (apk.browser_download_url.contains(arch, true)) {
-                            return apk
-                        }
-                    }
-                }
-                // Try to match arm64
-                if (Build.SUPPORTED_ABIS.contains("arm64-v8a")) {
-                    apks.forEach { apk ->
-                        if (apk.browser_download_url.contains("arm64", true)) {
-                            return apk
-                        }
-                    }
-                }
-                // Try to match x64
-                if (Build.SUPPORTED_ABIS.contains("x86_64")) {
-                    apks.forEach { apk ->
-                        if (apk.browser_download_url.contains("x64", true)) {
-                            return apk
-                        }
-                    }
-                }
-                // Try to match arm
-                if (Build.SUPPORTED_ABIS.contains("armeabi-v7a")) {
-                    apks.forEach { apk ->
-                        if (apk.browser_download_url.contains("arm", true)) {
-                            return apk
-                        }
-                    }
-                }
-                // If no match, return biggest apk in the hope it's universal
-                return apks.maxByOrNull { it.size } ?: GitHubReleaseAsset(0L, "")
-            }
-        }
     }
 
     private fun filterExtra(asset: GitHubReleaseAsset, extra: Regex?) = when(extra) {

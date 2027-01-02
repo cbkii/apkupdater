@@ -35,6 +35,10 @@ def progression(old, new):
     n = max(len(x),len(y))
     x.extend([0]*(n-len(x)))
     y.extend([0]*(n-len(y)))
+    if x==y and track(old)!="stable":
+        seq=r"(?:alpha|beta|nightly|preview|canary|rc|dev)[ ._-]*(\d+)"
+        a,b=(re.search(seq,s[:160],re.I) for s in (old,new))
+        if a and b:return (int(b[1])>int(a[1]))-(int(b[1])<int(a[1]))
     return (y > x) - (y < x)
 
 

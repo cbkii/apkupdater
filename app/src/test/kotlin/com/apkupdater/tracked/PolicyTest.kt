@@ -480,4 +480,22 @@ class PolicyTest {
         storage["skips:$p"]=setOf("digest")
         assertFalse(Policies.permits(card))
     }
+    @Test fun discoveryStopsOnDisableIgnorePauseOrGroupDeny(){
+        val app=mock(AppInstalled::class.java)
+        doReturn(p).`when`(app).packageName
+        Policies.inventory(setOf(p))
+        Policies.versions(listOf(app))
+        Policies.track(setOf(p),true)
+        assertTrue(Policies.canDiscover(p))
+        Policies.save(Book(disabled=setOf("GitHub")))
+        assertFalse(Policies.canDiscover(p))
+        Policies.save(Book(groups=mapOf("Private" to Group(setOf(p),Rule(deny=setOf("GitHub"))))))
+        assertFalse(Policies.canDiscover(p))
+        Policies.save(Book())
+        doReturn(true).`when`(app).disabled
+        assertFalse(Policies.canDiscover(p))
+        doReturn(false).`when`(app).disabled
+        Policies.track(setOf(p),false)
+        assertFalse(Policies.canDiscover(p))
+    }
 }

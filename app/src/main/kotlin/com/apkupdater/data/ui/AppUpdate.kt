@@ -35,6 +35,7 @@ data class AppUpdate(
 	 */
 	val watched: Boolean = false,
 	val reviewOffer: com.apkupdater.tracked.Offer? = null,
+    val releaseMeta: com.apkupdater.tracked.ReleaseMeta? = null,
 	val id: Int = "${source.name}.$packageName.$versionCode.$version".hashCode()
 ) {
 	/**

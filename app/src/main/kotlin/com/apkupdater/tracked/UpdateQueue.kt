@@ -115,12 +115,13 @@ class UpdateQueue(
             val code=if(r.bundle)r.splitCode else store.app.packageManager.getPackageArchiveInfo(r.file.path,0)?.code()
             if(code==null || u.versionCode>0 && code!=u.versionCode)
                 throw ImportError("Version changed. Check for updates again.")
-            if(r.bundle && (code<=installed.code() || r.cert!=store.installedSigner(u.packageName) ||
+            if(r.bundle && (u.releaseMeta!=null && progression(r.splitName,u.version)!=0 || code<=installed.code() || r.cert!=store.installedSigner(u.packageName) ||
                     progression(installed.versionName.orEmpty(),r.splitName)?.let{it>0}!=true))
                 throw Manual("Review the split set. A matching upgrade could not be verified.")
             if(!r.bundle){
                 val file=store.app.packageManager.getPackageArchiveInfo(r.file.path,0)
-                if(file==null || code<=installed.code() || progression(installed.versionName.orEmpty(),file.versionName.orEmpty())?.let{it>0}!=true ||
+                if(file==null || (u.releaseMeta!=null && progression(file.versionName.orEmpty(),u.version)!=0) ||
+                    code<=installed.code() || progression(installed.versionName.orEmpty(),file.versionName.orEmpty())?.let{it>0}!=true ||
                     r.cert!=store.installedSigner(u.packageName) || o!=null && file.versionName!=o.version)
                     throw Manual("The APK is not a confirmed upgrade. Open Apps for alternatives.")
             }

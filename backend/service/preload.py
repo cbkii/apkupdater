@@ -92,9 +92,9 @@ def prepare():
     pkg,src,label,spec=selected
     row=state["items"][pkg]
     if src == "Project":
-        o = projects.release(pkg, {pkg: spec})
+        o = projects.release(pkg, {pkg: spec},row=row) if row.get("releaseRule") else projects.release(pkg, {pkg: spec})
     else:
-        o = assets.release(spec, {}, rolling=assets.can_roll(src, spec, row))
+        o = assets.release(spec, {}, rolling=assets.can_roll(src, spec, row),row=row)
     key=identity(o)
     known = o["sha"] or read(acquisition.receipt(o, CACHE)).get("sha", "")
     if not protocol.permitted(row,src,label,known,o["page"]):return "Excluded"
@@ -114,6 +114,7 @@ def prepare():
         f=type(root)(temp)/(sha+".apk")
         m=metadata.read(f,CONFIG.get("sdk",35))
         need(m["pkg"]==pkg and not targets.mismatch(m,CONFIG),"incompatible")
+        if o.get("releaseInfo") and variants.progression(o["releaseInfo"]["version"],m["version"])!=0:return "Manual review required"
         candidate = dict(pkg=pkg, edition=label, sha=sha, source=src, cert=m["cert"],
                          version=m["version"], code=m["code"], verification="signature verified",
                          facts=fingerprint.fingerprint(f) if row.get("installedVariant") else {})

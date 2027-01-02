@@ -1,4 +1,5 @@
 package com.apkupdater.repository
+import com.apkupdater.tracked.*
 
 import android.net.Uri
 import android.os.Build
@@ -52,21 +53,9 @@ class GitLabRepository(
         val tally = FailureTally()
         loadAllApps().forEach { app ->
             val installedApp = apps.find { it.packageName == app.packageName }
-            if (installedApp != null) {
+            if (installedApp != null && !installedApp.disabled) {
                 checks.add(checkApp(apps, app.user, app.repo, app.packageName, installedApp.version, null, app.releaseInclude, app.releaseExclude, tally))
-            } else if (app.packageName.contains("/")) {
-                // Custom repo — try fuzzy name match against installed apps
-                val fuzzyMatch = apps.find { installed ->
-                    installed.name.equals(app.repo, ignoreCase = true) ||
-                    installed.name.replace(" ", "").equals(app.repo, ignoreCase = true) ||
-                    app.repo.contains(installed.name, ignoreCase = true) ||
-                    installed.name.contains(app.repo, ignoreCase = true)
-                }
-                if (fuzzyMatch != null) {
-                    checks.add(checkApp(apps, app.user, app.repo, fuzzyMatch.packageName, fuzzyMatch.version, null, app.releaseInclude, app.releaseExclude, tally))
-                }
-                // If no match found, skip — user needs to link the repo to an installed app in Settings
-            }
+            } // A project name alone is insufficient to link an installed package.
         }
         if (checks.isEmpty()) {
             emit(emptyList())
@@ -88,26 +77,43 @@ class GitLabRepository(
         tally: FailureTally? = null
     ) = flow {
         // The installed side through filterVersionTag too — see GitHubRepository.checkApp.
-        val releases = service.getReleases(user, repo)
+        if(!Policies.allows(packageName,"GitLab")){emit(emptyList());return@flow}
+        val rule=Policies.book.releaseFor(packageName)
+        val list=service.getReleases(user, repo)
             .filter { matchesReleaseFilter(it.name, it.tag_name, include = releaseInclude, exclude = releaseExclude) }
-            .filter { compareVersionNames(it.tag_name, currentVersion) > 0 }
-
-        if (releases.isNotEmpty()) {
+        val rows=list.flatMap{r->
+            val links=(r.assets.sources.map{it.url}+r.assets.links.map{it.url}).filter{it.endsWith(".apk",true)}
+                .ifEmpty{APK_LINK.findAll(r.description.orEmpty()).map{it.groupValues[1]}.toList()}
+                .distinct().filter{extra==null || extra.matches(it)}
+            links.ifEmpty{listOf("")}.map{url->
+                val file=url.substringAfterLast('/')
+                Triple(ReleaseMeta(extractReleaseVersion(r.tag_name,file,r.name.orEmpty()),r.name.orEmpty(),r.tag_name,
+                    r.description.orEmpty().take(2048),file,abi=architectures(file).joinToString(),flavour=familyPattern(file),
+                    group=r.tag_name,score=assetScore(file,Build.SUPPORTED_ABIS.toList()),published=releaseTime(r.released_at),
+                    blocked=if(url.isBlank())"No matching APK" else ""),r,url)
+            }
+        }
+        val selected=rule.pick(rows.map{it.first},currentVersion)
+        if(apps!=null)Upstreams.record(packageName,"GitLab",rows.map{it.first},selected)
+        if(selected!=null && Policies.allows(packageName,"GitLab")){
+            val (_,release,raw)=rows.first{it.first===selected}
+            val url=resolveApkUrl(raw,user,repo)
+            if(url.isEmpty()){emit(emptyList());return@flow}
             val app = apps?.getApp(packageName)
             emit(listOf(
                 AppUpdate(
                 name = repo,
                 packageName = packageName,
-                version = releases[0].tag_name,
+                version = selected.version,releaseMeta=selected.copy(selectedBy=rule),
                 oldVersion = app?.version ?: "?",
                 versionCode = 0L,
                 oldVersionCode = app?.versionCode ?: 0L,
                 source = GitLabSource,
-                link = Link.Url(resolveApkUrl(releases[0], user, repo)),
-                whatsNew = releases[0].description.orEmpty(),
-                iconUri = if (app == null) Uri.parse(releases[0].author.avatar_url) else Uri.EMPTY,
-                sourceUrl = "https://gitlab.com/$user/$repo/-/releases/${releases[0].tag_name}",
-                updateDate = formatIsoDate(releases[0].released_at ?: "")
+                link = Link.Url(url),
+                whatsNew = release.description.orEmpty(),
+                iconUri = if (app == null) Uri.parse(release.author.avatar_url) else Uri.EMPTY,
+                sourceUrl = "https://gitlab.com/$user/$repo/-/releases/${release.tag_name}",
+                updateDate = formatIsoDate(release.released_at ?: "")
             )))
         } else {
             emit(emptyList())
@@ -169,18 +175,7 @@ class GitLabRepository(
      * the update was still listed but carried an empty link, so Update did nothing and Download
      * failed with "no scheme was found for ".
      */
-    private suspend fun resolveApkUrl(
-        release: GitLabRelease,
-        user: String,
-        repo: String
-    ): String {
-        getApkUrl(release).let { if (it.isNotEmpty()) return it }
-
-        val fromDescription = APK_LINK.findAll(release.description.orEmpty())
-            .map { it.groupValues[1] }
-            .toList()
-        val chosen = pickApk(fromDescription)
-        if (chosen.isEmpty()) return ""
+    private suspend fun resolveApkUrl(chosen:String,user:String,repo:String):String {
         if (chosen.startsWith("http", true)) return chosen
         if (!chosen.startsWith("/uploads/")) return ""
 
@@ -190,35 +185,6 @@ class GitLabRepository(
         val id = runCatching { service.getProject(user, repo).id }.getOrNull()
         if (id == null || id == 0L) return ""
         return "https://gitlab.com/-/project/$id$chosen"
-    }
-
-    private fun getApkUrl(release: GitLabRelease): String {
-        val allApks = mutableListOf<String>()
-        release.assets.sources.filter { it.url.endsWith(".apk", true) }.forEach { allApks.add(it.url) }
-        release.assets.links.filter { it.url.endsWith(".apk", true) }.forEach { allApks.add(it.url) }
-        return pickApk(allApks)
-    }
-
-    private fun pickApk(allApks: List<String>): String {
-        if (allApks.isEmpty()) return ""
-        if (allApks.size == 1) return allApks.first()
-
-        // Try to match device architecture
-        Build.SUPPORTED_ABIS.forEach { arch ->
-            allApks.forEach { url -> if (url.contains(arch, true)) return url }
-        }
-        if (Build.SUPPORTED_ABIS.contains("arm64-v8a")) {
-            allApks.forEach { url -> if (url.contains("arm64", true)) return url }
-        }
-        if (Build.SUPPORTED_ABIS.contains("x86_64")) {
-            allApks.forEach { url -> if (url.contains("x64", true)) return url }
-        }
-        if (Build.SUPPORTED_ABIS.contains("armeabi-v7a")) {
-            allApks.forEach { url -> if (url.contains("arm", true)) return url }
-        }
-
-        // Prefer "universal" if available, otherwise return first
-        return allApks.find { it.contains("universal", true) } ?: allApks.first()
     }
 
     companion object {

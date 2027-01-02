@@ -118,6 +118,11 @@ import kotlinx.coroutines.*
             } else {
                 if(edit=="group") {
                     OutlinedTextField(title,{title=it},label={Text("Group name")},singleLine=true)
+                    var versions by remember{mutableStateOf(false)}
+                    ReleaseEntry(rule.release?.summary()?:"Inherit global settings"){versions=true}
+                    if(versions)ReleaseEditor(title.ifBlank{"Group"},rule.release,book.releases,nested=true,dismiss={versions=false}){value,_->
+                        rule=rule.copy(release=value);versions=false
+                    }
                     Choices(listOf(inherited)+behaviours,rule.behaviour,"Updates"){rule=rule.copy(behaviour=it)}
                     Choices(listOf(inherited)+installerOptions,rule.installer,"Installer"){rule=rule.copy(installer=it)}
                     var controls by remember {mutableStateOf(false)}

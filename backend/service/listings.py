@@ -24,8 +24,8 @@ def restore(path, cap):
 
 
 def get(endpoint,cap,seconds):
-    need(endpoint.startswith(("https://api.github.com/repos/","https://f-droid.org/api/v1/packages/",
-                              "https://www.rockmods.net/apps/","https://www.rockmods.net/download/")) and 0<cap<=MAX,"listing endpoint")
+    need((re.fullmatch(r"https://api\.github\.com/repositories/[0-9]{1,18}",endpoint) or endpoint.startswith(("https://api.github.com/repos/","https://api.github.com/search/repositories?q=","https://f-droid.org/api/v1/packages/",
+                              "https://www.rockmods.net/apps/","https://www.rockmods.net/download/"))) and 0<cap<=MAX,"listing endpoint")
     DIR.mkdir(mode=0o700,exist_ok=True)
     need(not DIR.is_symlink() and not DIR.stat().st_mode&0o077,"private listings required")
     path=DIR/(hashlib.sha256(endpoint.encode()).hexdigest()+".etag")
@@ -41,6 +41,11 @@ def get(endpoint,cap,seconds):
         if raw==b"304" and old:
             return old[1]
         body=raw[:-3]
+        # Return only a canonical GitHub repository ID. Never follow arbitrary redirects.
+        if raw[-3:] in (b"301",b"308") and re.fullmatch(r"https://api\.github\.com/repos/[\w.-]+/[\w.-]+",endpoint):
+            url=json.loads(body).get("url","")
+            need(re.fullmatch(r"https://api\.github\.com/repositories/[0-9]{1,18}",url),"repository address")
+            return json.dumps(dict(moved=url)).encode()
         need(raw[-3:]==b"200" and 0<len(body)<=cap,"listing failed")
         tag=tagfile.read_bytes().strip() if tagfile.is_file() else b""
         if TAG.fullmatch(tag) and old!=(tag,body):

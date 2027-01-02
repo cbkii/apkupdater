@@ -22,7 +22,7 @@ data class Offer(
     val evidence:String="",val verification:String="unverified",val local:Boolean=false,val channel:Channel?=null,val facts:Facts?=null,
     val serverVariant:String?=null,val serverState:String?=null,
     val learned:Boolean=false,val failures:Int=0,val lastSuccess:Long=0,
-    val predecessor:String?=null,val listing:ListingInfo?=null
+    val predecessor:String?=null,val listing:ListingInfo?=null,val releaseInfo:ReleaseMeta?=null
 ) {
     val remote get() = download.isEmpty() && !local
     val sourceKey get() = "$pkg|$publisher|$label|$origin"
@@ -122,7 +122,7 @@ class Tracked(context:Context) {
     }
     fun forgetServer(){
         PrivateSSH.forget()
-        prefs.edit().remove("homeLan").remove("homeRouter").remove("lanHint").remove("lanClient").remove("lastRoute")
+        prefs.edit().remove("homeLan").remove("upstream2").remove("homeRouter").remove("lanHint").remove("lanClient").remove("lastRoute")
             .remove("syncDigest").remove("syncedBuilds").remove("lastWork").remove("limits").remove("brief3").remove("server").remove("catalog").remove("syncToken").remove("conflict").apply()
         Policies.storeChanges()
     }
@@ -231,6 +231,12 @@ class Tracked(context:Context) {
             try { request(spec,"recover4 $token $id") } catch(_:Exception){ throw e }
         }
     }
+    internal fun discoveryAvailable()=prefs.getBoolean("upstream2",false)
+    internal fun locateRepo(pkg:String,data:String):JSONObject {
+        val spec=server
+        check(enabled && discoveryAvailable() && Policies.canDiscover(pkg))
+        return request(spec,"upstream2 $data").also{check(enabled && server==spec && Policies.canDiscover(pkg))}
+    }
     private fun request(spec:String,cmd:String):JSONObject=PrivateSSH.request(this,spec,cmd){wire ->
         val stream=if(cmd.startsWith("catalog3 ") || cmd.startsWith("catalog4 ") || cmd.startsWith("recover4 "))java.util.zip.GZIPInputStream(wire) else wire
         val buf=ByteArray(1048577)
@@ -248,7 +254,7 @@ class Tracked(context:Context) {
                 val device=it.optString("homeClient").takeIf(ServerRoute::valid).orEmpty()
                 prefs.edit().putString("limits",it.optJSONObject("limits")?.toString())
                     .putString("lastWork",it.optJSONObject("lastCheck")?.toString()).putBoolean("brief3",it.optBoolean("compact"))
-                    .putString("lanHint",lan).putString("lanClient",device).apply()
+                    .putBoolean("upstream2",it.optBoolean("upstream2")).putString("lanHint",lan).putString("lanClient",device).apply()
             }
         }
     }
@@ -305,6 +311,8 @@ class Tracked(context:Context) {
                 "Monitor"->"monitor"; "Manual"->"manual"; "Pre-download"->"preload"; else->"batch"
             })
             if(Channels.names.isNotEmpty())row.put("individual",true)
+            val release=Policies.book.releaseFor(p)
+            if(hello.optBoolean("releaseRules") && release!=ReleaseRule())row.put("releaseRule",JSONObject(gson.toJson(release)))
             items.put(p,row.put("links",descriptors).put("sources",org.json.JSONArray(if(!smart && Policies.book.behaviourFor(p)=="Monitor")emptyList() else sources))
                 .put("only",exclusive.firstOrNull().orEmpty())
                 .put("ignore",org.json.JSONArray(chain.flatMap {it.ignore}.map(Channels::choice).distinct()))
@@ -322,6 +330,17 @@ class Tracked(context:Context) {
             hello.optBoolean("syncCurrent") && prefs.getString("syncDigest",null)==digest){
             if(prefs.getStringSet("syncedBuilds",null)!=builds)prefs.edit().putStringSet("syncedBuilds",builds).apply()
             return prior
+        }
+        // Deduplicate inherited rules only for peers advertising this extension.
+        if(hello.optBoolean("releaseRules")){
+            val rules=linkedMapOf<String,Int>()
+            val table=org.json.JSONArray()
+            for(pkg in items.keys()){
+                val item=items.getJSONObject(pkg)
+                val value=item.optJSONObject("releaseRule")?:continue
+                item.put("releaseRule",rules.getOrPut(value.toString()){table.put(value);table.length()-1})
+            }
+            if(table.length()>0)body.put("releaseTable",table)
         }
         val enc=android.util.Base64.encodeToString(body.toString().toByteArray(),11)
         if(enc.length>48000)throw PolicyLimit()
@@ -437,7 +456,7 @@ class Tracked(context:Context) {
                     r.getString("sha"),r.getLong("size"),r.getString("date"),issue,
                     r.getLong("code"),r.getString("version"),cert=r.getString("cert"),stage=r.getString("stage"),evidence=r.getString("evidence"),verification=r.getString("verification"),
                     channel=r.optJSONObject("channel")?.let{gson.fromJson(it.toString(),Channel::class.java)},
-                    serverVariant=r.optString("variant"),predecessor=r.optString("predecessor"),serverState=r.optString("eligibility"),
+                    releaseInfo=r.optJSONObject("releaseInfo")?.let{gson.fromJson(it.toString(),ReleaseMeta::class.java)},serverVariant=r.optString("variant"),predecessor=r.optString("predecessor"),serverState=r.optString("eligibility"),
                     learned=r.optBoolean("learned"),failures=r.optInt("failures"),lastSuccess=r.optLong("lastSuccess"),
                     listing=if(r.getString("source")=="RockMods" && link.startsWith("https://www.rockmods.net/apps/"))
                         r.optJSONObject("listing")?.let{gson.fromJson(it.toString(),ListingInfo::class.java)} else null,

@@ -924,5 +924,99 @@ class Tests(unittest.TestCase):
             (root / "enabled").touch()
 
 
+
+class ReleaseRules(unittest.TestCase):
+    def setUp(self):
+        folder=tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.tmp=Path(folder.name)
+        self.req=dict(enabled=True,tracked=True,pkg="org.example.editor",repo="",hint="demo/editor",
+                      hook=False,public=True,installed="a"*64,signer="b"*64,exclude=[])
+        state=patch.object(p.upstream,"FILE",self.tmp/"cache.json")
+        state.start()
+        self.addCleanup(state.stop)
+
+    def test_no_disabled_or_ignored_requests(self):
+        with patch("listings.get",side_effect=AssertionError):
+            for k in ("enabled","tracked"):
+                q=p.upstream.query(dict(self.req,**{k:False}))
+                self.assertEqual(q["requests"],0)
+            self.assertFalse(p.upstream.FILE.exists())
+
+    def test_exclusion_invalidation_and_exact_evidence(self):
+        replies=[b'{"full_name":"demo/editor"}',json.dumps([{"assets":[{
+            "state":"uploaded","name":"reader-1.3.apk","digest":"sha256:"+"a"*64}]}]).encode()]
+        with patch("listings.get",side_effect=replies) as net:
+            result=p.upstream.query(self.req)
+            self.assertTrue(result["leads"][0]["verified"])
+            self.assertEqual(p.upstream.query(self.req)["requests"],0)
+            self.assertFalse(p.upstream.query(dict(self.req,exclude=["demo/editor"]))["leads"])
+            self.assertEqual(net.call_count,2)
+
+    def test_renamed_and_archived_are_advisory(self):
+        with patch("listings.get",side_effect=[b'{"moved":"https://api.github.com/repositories/12"}',
+              b'{"full_name":"new/editor"}',b'{"full_name":"demo/editor","archived":true}']):
+            result=p.upstream.query(self.req)
+            self.assertEqual(result["leads"][0]["repo"],"new/editor")
+            self.assertFalse(result["leads"][0]["verified"])
+            self.assertIn("Archived",p.upstream.query(dict(self.req,installed=""))["notice"])
+
+    def test_bounded_backoff_and_untrusted_redirect(self):
+        with patch("listings.get",side_effect=[b'{"moved":"https://elsewhere.example/"}',OSError()]) as net:
+            for i in range(3):
+                row=p.upstream.query(dict(self.req,hint="example/p"+str(i)))
+                self.assertIn("deferred",row["notice"])
+            self.assertEqual(net.call_count,2)
+
+    def test_cached_negative_never_uses_name_alone(self):
+        with patch("listings.get",return_value=b'{"items":[]}') as net:
+            req=dict(self.req,hint="")
+            self.assertFalse(p.upstream.query(req)["leads"])
+            self.assertEqual(p.upstream.query(req)["requests"],0)
+            self.assertEqual(net.call_count,1)
+
+    def test_shared_rules_are_expanded_before_policy_revision(self):
+        f=patch.object(p,"POLICY",self.tmp/"policy")
+        row=dict(sources=[],only="",ignore=[],prefer="",skip=[],history=[],code=11,releaseRule=0)
+        req=dict(schema=2,items={pkg:row},base="",releaseTable=[dict(p.releases.OPTIONS,days=7)])
+        with f,patch.object(p,"INDEX",self.tmp/"index"):
+            result=p.accept(req)
+            self.assertFalse(result["conflict"])
+            self.assertEqual(p.effective_policy()["items"][pkg]["releaseRule"]["days"],7)
+            self.assertEqual(p.accept(req)["token"],result["token"])
+            with self.assertRaises(ValueError):
+                p.accept(dict(req,items={pkg:dict(row,releaseRule=-1)}))
+
+    def test_history_and_lag(self):
+        def run(items,old="2.25.1",**options):
+            row=dict(installedName=old,code=100,releaseRule=dict(p.releases.OPTIONS,**options))
+            return p.releases.select(row,[[ (dict(version=name,code=code),name,1)] for name,code in items])[1]
+        rows=[("2.26.12",108),("2.26.9",107),("2.25.18",106)]
+        self.assertEqual(run(rows,strategy="Previous minor"),"2.25.18")
+        self.assertEqual(run(rows,strategy="Lag",lag=1),"2.26.9")
+        self.assertEqual(run([("6.8.3-beta",200),("6.9",201)],"6.8.2-beta"),"6.8.3-beta")
+        self.assertEqual(run([("2.1-rc.3",103),("2.1-rc.11",104)],"2.1-rc.2"),"2.1-rc.11")
+        for entries in [rows[:1],[("2.30.1",103),("2.28.1",104)]]:
+            with self.assertRaises(ValueError):run(entries,strategy="Previous minor")
+        for config in [dict(days=5),dict(deferUntil=4000000000)]:
+            with self.assertRaises(ValueError):run(rows,**config)
+
+    def test_abi_ambiguity_and_history_fallback(self):
+        def asset(name):return dict(name=name,updated_at="2026-01-01T00:00:00Z")
+        latest=dict(tag_name="v3.4",assets=[asset("pro-arm64.apk"),asset("lite-arm64.apk")])
+        older=dict(tag_name="v3.3",assets=[asset("pro-arm64.apk"),asset("pro-x86.apk")])
+        row=dict(installedName="3.1",code=500,releaseRule=dict(p.releases.OPTIONS))
+        with patch.dict(p.CONFIG,abi=["arm64-v8a"]),patch("listings.release",return_value=latest),patch(
+                "listings.get",return_value=json.dumps([latest,older])):
+            def selected():return p.releases.github(row,"demo/reader",{},lambda a:a)
+            self.assertEqual(selected()[0]["version"],"v3.3")
+            row["releaseRule"]["fallback"]=False
+            with self.assertRaises(ValueError):selected()
+            row["releaseRule"]["filters"]=[dict(field="Filename",text="pro-",regex=False,exclude=False)]
+            self.assertEqual(selected()[0]["version"],"v3.4")
+            latest["assets"]=[asset("pro-3.1-arm64.apk")]
+            with self.assertRaises(ValueError):selected()
+
+
 if __name__ == "__main__":
     unittest.main()

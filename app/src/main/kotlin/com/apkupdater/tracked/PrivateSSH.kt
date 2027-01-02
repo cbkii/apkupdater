@@ -76,7 +76,7 @@ object PrivateSSH {
     }
 
     fun <T> request(store: Tracked, spec: String, command: String, read: (InputStream)->T): T {
-        require(command=="manage2" || command.matches(Regex("pilot2 [0-9a-f]{64} [0-9]{1,15} [a-zA-Z0-9._]{3,220}")) || command.matches(Regex("tune2 [0-9a-f]{64}( [0-9]{1,5}){4}")) ||
+        require(command.matches(Regex("upstream2 [A-Za-z0-9_-]{10,12000}")) || command=="manage2" || command.matches(Regex("pilot2 [0-9a-f]{64} [0-9]{1,15} [a-zA-Z0-9._]{3,220}")) || command.matches(Regex("tune2 [0-9a-f]{64}( [0-9]{1,5}){4}")) ||
             command.matches(Regex("alias2 [0-9a-f]{64} [A-Za-z0-9_-]{4,4096}")) ||
             command=="profiles2" || command=="profiles3" || command.matches(Regex("sync2 [A-Za-z0-9_-]{10,48000}")) ||
             command.matches(Regex("catalog[23] [a-f0-9]{64}( [A-Za-z0-9._]{3,220})?")) ||

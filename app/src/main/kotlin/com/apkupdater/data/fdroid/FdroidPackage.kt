@@ -1,6 +1,7 @@
 package com.apkupdater.data.fdroid
 
 data class FdroidPackage(
+    val added:Long=0L,
     val apkName: String = "",
     val versionCode: Long = 0,
     val versionName: String = "",

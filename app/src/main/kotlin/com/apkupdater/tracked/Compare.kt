@@ -70,7 +70,7 @@ private fun Offer.verdict(cert:String)=when{
     this.cert.isNotEmpty() && this.cert==cert->"Matching signer"
     else->"Not verified"
 }
-@Composable private fun Link(label:String,url:String){
+@Composable internal fun Link(label:String,url:String){
     val c=LocalContext.current
     if(url.startsWith("https://"))TextButton(onClick={
         runCatching { c.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url))) }.onFailure {

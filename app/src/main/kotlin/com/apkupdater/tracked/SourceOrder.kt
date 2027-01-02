@@ -227,6 +227,16 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
                         }
                         if(edited)Text("Save or reset before editing links.",style=MaterialTheme.typography.bodySmall)
                     }
+                    var versions by remember{mutableStateOf(false)}
+                    val common=targets.map{draft.apps[it]?.release}.distinct()
+                    val selected=if(global)draft.releases else common.singleOrNull()
+                    ReleaseEntry(if(common.size>1)"Mixed · change selected apps" else selected?.summary()?:"Inherited"){versions=true}
+                    if(versions)ReleaseEditor(if(global)"Global defaults" else name.ifBlank{"${targets.size} selected apps"},
+                        selected,if(global)ReleaseRule() else if(pkg!=null)draft.copy(apps=draft.apps-pkg).releaseFor(pkg) else draft.releases,
+                        pkg.orEmpty(),nested=true,dismiss={versions=false}){value,_->
+                            draft=if(global)draft.copy(releases=value?:ReleaseRule()) else draft.withSettings(targets){it.copy(release=value)}
+                            versions=false
+                    }
                     val modes = targets.map{draft.apps[it]?.behaviour ?: inherited}.distinct()
                     val installers = targets.map{draft.apps[it]?.installer ?: inherited}.distinct()
                     Choices(if(global) behaviours else listOf(inherited)+behaviours,
