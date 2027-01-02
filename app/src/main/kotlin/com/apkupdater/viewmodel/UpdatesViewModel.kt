@@ -86,7 +86,9 @@ class UpdatesViewModel(
 	private val state = MutableStateFlow<UpdatesUiState>(
 		if (prefs.checkOnLaunch.get()) UpdatesUiState.Loading(wasIdle = true) else UpdatesUiState.Idle
 	)
-	private val _refreshProgress = MutableStateFlow<String?>(null)
+	var checkStartedAt:Long=0L
+        private set
+    private val _refreshProgress = MutableStateFlow<String?>(null)
 	val refreshProgress: StateFlow<String?> = _refreshProgress
 
 	/**
@@ -175,7 +177,9 @@ class UpdatesViewModel(
 	 */
 	data class LastCheck(val at: Long, val only: Source?)
 
-	private val _lastCheck = MutableStateFlow<LastCheck?>(null)
+	private val _failures = MutableStateFlow<List<String>>(emptyList())
+    val failures: StateFlow<List<String>> = _failures
+    private val _lastCheck = MutableStateFlow<LastCheck?>(null)
 	val lastCheck: StateFlow<LastCheck?> = _lastCheck
 
 	/**
@@ -299,6 +303,7 @@ class UpdatesViewModel(
 		// sets it again; a job cancelled before it starts is cancelled by cancelRefresh, which
 		// clears it itself.
 		_isChecking.value = true
+		checkStartedAt = android.os.SystemClock.elapsedRealtime()
 		runningOnly = only
 		// Here, on the main thread, rather than inside the job: a Stop tapped before the job got
 		// as far as clearing them would have republished the previous check's results.
@@ -342,8 +347,10 @@ class UpdatesViewModel(
 				}
 				_refreshProgress.value = stringer.get(R.string.checking_updates)
 				badger.changeUpdatesBadge("")
-				updatesRepository.updates(
+				_failures.value=emptyList()
+                updatesRepository.updates(
 					onSourceError = { failed, _ ->
+                        if(refreshGeneration.get()==mine)_failures.value=failed.distinct()
 						if (refreshGeneration.get() == mine) {
 							// By name and held longer (build 185). "1 of 10 sources failed" went by
 							// in a moment and named nothing, so a source refusing us — APKMirror
@@ -756,28 +763,14 @@ class UpdatesViewModel(
         }else super.install(update,uriHandler,notificationPermission)
     }
 
+    fun batch(cards: List<AppUpdate>) = cards.filter { !it.isInstalling && !it.isInstalled && isBatchInstallable(it) }
+        .groupBy { it.packageName }.values.mapNotNull(Policies::batchChoice)
+
     fun installAll(
 		uriHandler: androidx.compose.ui.platform.UriHandler,
 		notificationPermission: androidx.activity.compose.ManagedActivityResultLauncher<String, Boolean>? = null
 	) {
-		// ApkMirror normally has no direct download — install() opens its page in the browser —
-		// so "Update all" used to open one browser tab per ApkMirror update on top of the real
-		// installs. Those stay a manual tap, unless the user switched on in-app downloads.
-		val updates = state.value.updates()
-			.filter {
-				// Never a watched app: it is not installed, and following one is not asking for it.
-				!it.isInstalling && !it.isInstalled && !it.watched && isBatchInstallable(it)
-			}
-			// Nor anything without a direct APK: install() opens the release page for those, so
-			// each such GitLab or GitHub card became one more browser tab.
-			.filterNot { (it.link as? Link.Url)?.link?.isBlank() == true }
-			// One install per app. The list shows every source's offer on purpose, so a single
-			// tap can choose; "all" used to install each of them in turn, and the second download
-			// of the same app either reinstalled it or failed on a signature mismatch. Honor explicit policy priority first, then the
-			// source it was last installed from — it already carries that source's signature —
-			// and otherwise the first card.
-			.groupBy { it.packageName }
-			.mapNotNull { (_, cards) -> Policies.batchChoice(cards) }
+        val updates = batch(state.value.updates())
 		// Only the first carries the launcher: Android allows one permission request at a
 		// time and answers the rest with an immediate cancel, filling the log with warnings.
 		if(queue.busy)return
@@ -791,7 +784,7 @@ class UpdatesViewModel(
 
 	/** Shared with the screen, which shows "Update all" only when there is something for it. */
 	fun isBatchInstallable(update: AppUpdate) =
-        Policies.batchEligible(update) && (
+        Policies.batchEligible(update) && (update.link as? Link.Url)?.link?.isBlank()!=true && (
 		update.source != com.apkupdater.data.ui.ApkMirrorSource ||
 			// Not an app APKMirror just refused: Update on it opens the browser, and "Update all"
 			// opening a browser tab in the middle of a batch is what this filter exists to prevent.
@@ -816,7 +809,7 @@ class UpdatesViewModel(
 	)
 
 	/** The badge counts what still needs doing: a card already installed is done. */
-	private fun List<AppUpdate>.badgeCount() = filter { Policies.isUpgrade(it) && !it.isInstalled && !it.watched }.distinctBy { it.packageName }.size.toString()
+	private fun List<AppUpdate>.badgeCount() = Policies.pending(this).size.toString()
 
 	/**
 	 * Publishes the result of a check.

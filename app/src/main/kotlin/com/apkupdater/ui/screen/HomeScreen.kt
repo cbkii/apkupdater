@@ -124,7 +124,7 @@ fun HomeScreen(
 	// its button is on Home since 3.10.0, and the line had stayed behind on Updates, so the
 	// switch looked like nothing happened for the seconds a sign-in takes (Dmitry) — and the
 	// sources still answering while a check runs.
-	ProgressBanner(updatesViewModel.refreshProgress.collectAsStateWithLifecycle().value)
+	ProgressBanner(updatesViewModel)
 	if (searchActive) {
 		// Arrived from the Apps tab's "find updates" — the search asked for is already showing.
 		// On a TV something must take the D-pad: the field is not focused on arrival here, and
@@ -248,7 +248,9 @@ private fun LastCheckLine(viewModel: UpdatesViewModel, onOpenUpdates: () -> Unit
 	val checking by viewModel.isChecking.collectAsStateWithLifecycle()
 	val lastCheck by viewModel.lastCheck.collectAsStateWithLifecycle()
 	val state by viewModel.state().collectAsStateWithLifecycle()
-	val check = lastCheck
+	val failures by viewModel.failures.collectAsStateWithLifecycle()
+    com.apkupdater.tracked.Policies.epoch.collectAsStateWithLifecycle().value
+    val check = lastCheck
 	val text = when {
 		checking -> stringResource(R.string.home_checking)
 		check != null -> {
@@ -257,16 +259,18 @@ private fun LastCheckLine(viewModel: UpdatesViewModel, onOpenUpdates: () -> Unit
 			).toString()
 			val at = check.only?.let { "$time (${it.name})" } ?: time
 			// Installed apps only, like the badge: a watched app's new version is not an update.
-			val waiting = state.updates().count { !it.isInstalled && !it.watched }
+			val waiting = com.apkupdater.tracked.Policies.pending(state.updates()).size
 			if (waiting > 0) stringResource(R.string.home_last_check, at, waiting)
 			else stringResource(R.string.home_last_check_none, at)
 		}
-		else -> return
+		else -> if(failures.isEmpty())return else "Check incomplete"
 	}
 	val interaction = remember { MutableInteractionSource() }
 	val focused by interaction.collectIsFocusedAsState()
 	Text(
-		"$text ›",
+		if(!checking && failures.isNotEmpty())
+            "$text · Retry " + failures.take(2).joinToString() + (if(failures.size>2)" +${failures.size-2}" else "") + " ›"
+        else "$text ›",
 		style = MaterialTheme.typography.bodyMedium,
 		color = MaterialTheme.colorScheme.primary,
 		textAlign = TextAlign.Center,

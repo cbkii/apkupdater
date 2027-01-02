@@ -1,4 +1,5 @@
 package com.apkupdater.ui.screen
+import com.apkupdater.tracked.sourceTitle
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -160,7 +161,7 @@ fun UpdatesScreen(
 	val refreshFocus = remember { FocusRequester() }
 	UpdatesTopBar(viewModel, refreshFocus)
     viewModel.queue.Panel()
-	ProgressBanner(viewModel.refreshProgress.collectAsStateWithLifecycle().value)
+	ProgressBanner(viewModel)
 	WatchedSwitch(viewModel)
 
 	// Placed once per visit to the tab, not once per refresh. UpdatesScreen survives the state
@@ -291,7 +292,7 @@ fun WatchedSwitch(viewModel: UpdatesViewModel) {
 		if (showWatched) LaunchedEffect(Unit) { viewModel.setShowWatched(false) }
 		return
 	}
-	val installedNew = cards.count { !it.watched && !it.isInstalled }
+	val installedNew = Policies.pending(cards).size
 	val watchedNew = watchedCards.filter { !it.isInstalled }.distinctBy { it.packageName }.size
 	SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
 		SwitchSide(
@@ -531,7 +532,7 @@ fun UpdatesMoreAction(
 	var open by remember { mutableStateOf(false) }
 	val switching by viewModel.switchingPlayAccount.collectAsStateWithLifecycle()
 	val state = viewModel.state().collectAsStateWithLifecycle().value
-	val skippedCount = state.skipped().size
+	val skippedCount = state.skipped().distinctBy{it.packageName}.size
 	val showSkipped by viewModel.showSkipped.collectAsStateWithLifecycle()
 	val sourceOrder by viewModel.sourceOrder.collectAsStateWithLifecycle()
 	Box {
@@ -807,16 +808,27 @@ fun BigCheckButton(
 }
 
 @Composable
-fun ProgressBanner(text: String?) {
-	if (text != null) {
-		Text(
-			text,
-			style = MaterialTheme.typography.bodySmall,
-			color = MaterialTheme.colorScheme.onSurfaceVariant,
-			textAlign = TextAlign.Center,
-			modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-		)
-	}
+fun ProgressBanner(viewModel: com.apkupdater.viewmodel.UpdatesViewModel) {
+    val text = viewModel.refreshProgress.collectAsStateWithLifecycle().value ?: return
+    val checking = viewModel.isChecking.collectAsStateWithLifecycle().value
+    val start = viewModel.checkStartedAt
+    val elapsed by androidx.compose.runtime.produceState(0L, start, checking) {
+        while (checking && start > 0) {
+            value = (android.os.SystemClock.elapsedRealtime() - start) / 1000
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp), verticalAlignment=Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(vertical=6.dp)) {
+            Text(text,style=MaterialTheme.typography.bodyMedium)
+            if(checking && elapsed>=5)Text(
+                "${elapsed/60}m ${elapsed%60}s · You can browse other tabs",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if(checking && elapsed>=5)androidx.compose.material3.TextButton(onClick={viewModel.cancelRefresh()}) {
+            Text("Stop check")
+        }
+    }
 }
 
 @Composable
@@ -893,15 +905,33 @@ fun ColumnScope.UpdatesScreenSuccess(
 		val firstId = updates.firstOrNull()?.id
 		// Same exclusion as installAll: an ApkMirror update cannot be batch-installed unless the
 		// user switched on in-app downloads, so otherwise it must not make the button appear.
-		val pendingUpdates = updates.filter { !it.isInstalled && viewModel.isBatchInstallable(it) }
-		val showFab = pendingUpdates.distinctBy { it.packageName }.size > 1 && !pendingUpdates.any { it.isInstalling }
+		val pendingUpdates = viewModel.batch(updates)
+        val excluded=Policies.pending(updates).filter { u-> pendingUpdates.none{it.packageName==u.packageName} }
+        if(excluded.isNotEmpty() && updates.none{it.isInstalling}){
+            var why by remember{mutableStateOf(false)}
+            TextButton(onClick={why=!why}){Text("${excluded.size} outside Update All · "+if(why)"Hide" else "Why?")}
+            if(why) androidx.compose.material3.AlertDialog(onDismissRequest={why=false},
+                title={Text("Update individually")},
+                text={androidx.compose.foundation.lazy.LazyColumn{
+                    items(excluded.size){ i ->
+                        val u=excluded[i]
+                        val reason=when {
+                            Policies.book.behaviourFor(u.packageName)=="Manual"->"Manual updates"
+                            u.reviewOffer!=null ->"Check signing or release details"
+                            else->"Direct download unavailable"
+                        }
+                        Text("${u.name} · $reason",Modifier.padding(vertical=6.dp))
+                    }
+                }},confirmButton={TextButton(onClick={why=false}){Text("Done")}})
+        }
+		val showFab = pendingUpdates.size > 1 && !updates.any { it.isInstalling }
         if(showFab) androidx.compose.material3.FilledTonalButton(
             modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp),
             onClick={
                 if(isTv) refreshFocus?.let { runCatching{it.requestFocus()} }
                 viewModel.installAll(handler,notificationPermission)
             }
-        ){Text(stringResource(R.string.install_all)+" (${pendingUpdates.distinctBy{it.packageName}.size})")}
+        ){Text(stringResource(R.string.install_all)+" (${pendingUpdates.size})")}
         val gridPadding=PaddingValues(8.dp)
 		Box(Modifier.weight(1f).fillMaxWidth().pullRefresh(pullState, enabled = pullEnabled)) {
 			// The skipped cards last, so the ones that need doing keep their places at the top.
@@ -910,7 +940,8 @@ fun ColumnScope.UpdatesScreenSuccess(
             val rows = choices.flatMap { (pkg,cards) ->
                 val visible = cards.sortedBy { if (it.isInstalling) -1 else if (it.id in skippedIds) Int.MAX_VALUE
                     else Policies.sources(pkg).indexOf(it.reviewOffer?.provider ?: it.source.name).let { index -> if(index<0) Int.MAX_VALUE-1 else index } }
-                visible.take(1).map { it to visible }
+                val first=cards.firstOrNull{it.isInstalling} ?: Policies.recommend(cards.filterNot{it.id in skippedIds}) ?: visible.first()
+                listOf(first to visible)
             }
             TvEqualRows(rows, itemKey = { it.first.packageName }, contentPadding = gridPadding) { (primary, options), cardModifier ->
                     var selected by remember(primary.id) { mutableStateOf(primary.id) }
@@ -942,10 +973,10 @@ fun ColumnScope.UpdatesScreenSuccess(
 						alternatives = if (options.size==1) null else { {
                             var open by remember { mutableStateOf(false) }
                             Box {
-                                TextButton(onClick={open=true}){Text("Sources (${options.size})")}
+                                TextButton(onClick={open=true}){Text("Choose release · ${options.size}")}
                                 DropdownMenu(open,{open=false}) {
                                     options.forEach { option ->
-                                        DropdownMenuItem(text={Text(option.source.name+" · "+option.version+if(option.id in skippedIds)" · skipped" else "")},
+                                        DropdownMenuItem(text={Text((option.reviewOffer?.sourceTitle ?: option.source.name)+" · "+option.version+if(option.id in skippedIds)" · skipped" else "")},
                                             onClick={selected=option.id;open=false})
                                     }
                                 }

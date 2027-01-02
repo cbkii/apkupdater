@@ -53,9 +53,16 @@ class Tracked(context:Context) {
     }
     fun followed()=gson.fromJson(prefs.getString("links","[]"),Array<Follow>::class.java).toList()
     fun follow(links:List<Follow>) {
-        Policies.protect(links.map { it.pkg })
-        prefs.edit().putString("links",gson.toJson(links.distinct())).apply()
-        clearCatalog()
+        val next=mergeFollows(emptyList(),links)
+        val previous=followed()
+        if(previous==next)return
+        Policies.protect(next.map { it.pkg })
+        val editor=prefs.edit().putString("links",gson.toJson(next))
+        rawCache()?.let { snap ->
+            val kept=snap.items.filter { it.provider!="Direct asset" || next.matches(it) }
+            if(kept.size!=snap.items.size)editor.putString("catalog",gson.toJson(snap.copy(items=kept)))
+        }
+        editor.apply()
         Policies.storeChanges()
     }
     fun cache():Snapshot? = if(!prefs.getBoolean("tracked2",false)) null else rawCache()?.let { snap ->
@@ -90,23 +97,27 @@ class Tracked(context:Context) {
         prefs.all.keys.filter {it.startsWith("skip:$p|")}.forEach {edit.remove(it)}
         edit.apply()
     }
-    fun toggle(key:String) { prefs.edit().putBoolean(key,!prefs.getBoolean(key,false)).apply(); Policies.changed() }
+    fun toggle(key:String) {
+        prefs.edit().putBoolean(key,!prefs.getBoolean(key,false)).apply()
+        Policies.changed()
+        if(key.startsWith("pin:"))scheduleSync()
+    }
     fun forgetServer(){
         PrivateSSH.forget()
         prefs.edit().remove("homeLan").remove("lanHint").remove("lanClient").remove("lastRoute")
-            .remove("syncDigest").remove("brief3").remove("server").remove("catalog").remove("syncToken").remove("conflict").apply()
+            .remove("syncDigest").remove("syncedBuilds").remove("lastWork").remove("limits").remove("brief3").remove("server").remove("catalog").remove("syncToken").remove("conflict").apply()
         Policies.storeChanges()
     }
     @Suppress("DEPRECATION")
     fun installed(pkg:String)=try { app.packageManager.getPackageInfo(pkg,0) }
         catch (_:PackageManager.NameNotFoundException){null}
 
-    fun browse(url:String):List<Asset> {
+    fun browse(url:String):Pair<String,List<Asset>> {
         val ref=Asset.release(url)
         val release=github(ref)
         require(!release.getBoolean("draft") && (ref.tag==null || release.getString("tag_name")==ref.tag))
         val files=release.getJSONArray("assets")
-        return (0 until files.length()).mapNotNull { index ->
+        return release.getString("tag_name") to (0 until files.length()).mapNotNull { index ->
             val row=files.getJSONObject(index)
             if(row.getString("state")!="uploaded") return@mapNotNull null
             val file=row.getString("name")
@@ -157,8 +168,39 @@ class Tracked(context:Context) {
         parsed?.let{if(it.first==text)return it.second}
         return gson.fromJson(text,Snapshot::class.java).also {parsed=text to it}
     }
+    fun diagnostics():List<String> = buildList {
+        prefs.getString("lastWork",null)?.let { raw ->
+            val s=JSONObject(raw)
+            if(s.has("durationMs")) {
+                add("Last server job · ${s.optLong("durationMs")/1000}s · ${s.optInt("rows")} results")
+                add("${s.optInt("reused")} reused · ${s.optInt("reassessed")} reassessed · ${s.optInt("deferred")} deferred")
+                add("${s.optInt("browser")} browser attempts · ${s.optInt("channels")} channels checked")
+            }
+        }
+        prefs.getString("limits",null)?.let { raw ->
+            val s=JSONObject(raw)
+            add("Server limits · ${s.optInt("browserAttempts")} browser attempts · ${s.optInt("reserveMiB")} MiB free reserve")
+            add("Metadata · ${s.optInt("metadataMiB")} MiB · ${s.optInt("metadataDays")} days")
+        }
+    }
+    private fun catalog(spec:String,hello:JSONObject,token:String,only:String):JSONObject {
+        val target=if(only.isBlank())"" else " $only"
+        if(!hello.optBoolean("recovery"))
+            return request(spec,(if(hello.optBoolean("compact"))"catalog3 " else "catalog2 ")+token+target)
+        val id=java.util.UUID.randomUUID().toString().replace("-","")
+        return try {
+            request(spec,"catalog4 $token $id$target")
+        } catch(e:Exception) {
+            // A broken stream may have lost the reply. Only read this exact
+            // completed check. Never reissue provider work or retry rejection.
+            if(!enabled || spec!=server || Thread.currentThread().isInterrupted ||
+                e is PrivateSSH.Busy || e is PrivateSSH.Unavailable && e.status>=0 ||
+                e !is java.io.IOException && e !is org.json.JSONException) throw e
+            try { request(spec,"recover4 $token $id") } catch(_:Exception){ throw e }
+        }
+    }
     private fun request(spec:String,cmd:String):JSONObject=PrivateSSH.request(this,spec,cmd){wire ->
-        val stream=if(cmd.startsWith("catalog3 "))java.util.zip.GZIPInputStream(wire) else wire
+        val stream=if(cmd.startsWith("catalog3 ") || cmd.startsWith("catalog4 ") || cmd.startsWith("recover4 "))java.util.zip.GZIPInputStream(wire) else wire
         val buf=ByteArray(1048577)
         var total=0
         while(total<buf.size) {
@@ -172,7 +214,8 @@ class Tracked(context:Context) {
             if(cmd.startsWith("profiles") && spec==server){
                 val lan=it.optString("homeLan").takeIf(ServerRoute::valid).orEmpty()
                 val device=it.optString("homeClient").takeIf(ServerRoute::valid).orEmpty()
-                prefs.edit().putBoolean("brief3",it.optBoolean("compact"))
+                prefs.edit().putString("limits",it.optJSONObject("limits")?.toString())
+                    .putString("lastWork",it.optJSONObject("lastCheck")?.toString()).putBoolean("brief3",it.optBoolean("compact"))
                     .putString("lanHint",lan).putString("lanClient",device).apply()
             }
         }
@@ -200,6 +243,7 @@ class Tracked(context:Context) {
         val smart=level>=1
         val existing=rawCache()?.items.orEmpty().groupBy{it.pkg}
         val items=JSONObject()
+        val builds=mutableSetOf<String>()
         for(p in profiles+links.map {it.pkg}){
             val current=installed(p) ?: continue
             confirmPending(p)
@@ -218,6 +262,7 @@ class Tracked(context:Context) {
             val row=JSONObject()
             val baseline=baseline(p,existing[p].orEmpty(),compareFile=p in compare && sources.isNotEmpty())
             check(baseline!=null && baseline.at==current.lastUpdateTime && baseline.code==current.code())
+            builds+="$p:${baseline.at}"
             if(level>=2){
                 val skipVariants=chain.flatMap{it.excludedVariants}.distinct()
                 row.put("installedName",current.versionName.orEmpty().take(160))
@@ -245,7 +290,10 @@ class Tracked(context:Context) {
         val digest=MessageDigest.getInstance("SHA-256").digest(
             (items.toString()+"|"+(body.optJSONObject("device")?.toString()?:"")).toByteArray()).hex()
         if(!conflict && hex64.matches(prior) && hello.optString("token")==prior &&
-            hello.optBoolean("syncCurrent") && prefs.getString("syncDigest",null)==digest)return prior
+            hello.optBoolean("syncCurrent") && prefs.getString("syncDigest",null)==digest){
+            if(prefs.getStringSet("syncedBuilds",null)!=builds)prefs.edit().putStringSet("syncedBuilds",builds).apply()
+            return prior
+        }
         val enc=android.util.Base64.encodeToString(body.toString().toByteArray(),11)
         if(enc.length>48000)throw PolicyLimit()
         check(enabled && !Thread.currentThread().isInterrupted)
@@ -256,7 +304,7 @@ class Tracked(context:Context) {
             prefs.edit().putString("conflict",token).apply()
             error("Policy conflict")
         }
-        prefs.edit().putString("syncToken",token).putString("syncDigest",digest).remove("conflict").apply()
+        prefs.edit().putString("syncToken",token).putString("syncDigest",digest).putStringSet("syncedBuilds",builds).remove("conflict").apply()
         return token
     }
     fun skip(o:Offer) {
@@ -330,11 +378,12 @@ class Tracked(context:Context) {
             Policies.protect(managed)
             val token=sync(spec,managed,links,eligible,hello)
             val requested=managed+links.map { it.pkg }
-            check(enabled && startBook==Policies.book && selection==Policies.following && enabledBefore.intersect(stores.toSet())==Policies.global().intersect(stores.toSet()) && !Thread.currentThread().isInterrupted)
+            check(links==followed() && enabled && startBook==Policies.book && selection==Policies.following && enabledBefore.intersect(stores.toSet())==Policies.global().intersect(stores.toSet()) && !Thread.currentThread().isInterrupted)
             val data=if(only.isEmpty() || only in requested)
-                request(spec,(if(hello.optBoolean("compact"))"catalog3 " else "catalog2 ")+token+if(only.isNotEmpty())" $only" else "")
+                catalog(spec,hello,token,only)
             else JSONObject().put("offers",org.json.JSONArray()).put("errors",org.json.JSONArray()).put("token",token)
             require(data.getString("token")==token)
+            data.optJSONObject("lastCheck")?.let { prefs.edit().putString("lastWork",it.toString()).apply() }
             directory(data)
             val missing=data.getJSONArray("errors")
             for(i in 0 until missing.length()) errors+=missing.getString(i).take(140)
@@ -367,7 +416,8 @@ class Tracked(context:Context) {
                 errors+="Listing ${i+1} failed validation (${e.javaClass.simpleName}). Refresh this source."
             }
             for(pkg in requested) if((only.isEmpty() || only==pkg) && remote.none { it.pkg==pkg } && installed(pkg)!=null && Policies.active(pkg))
-                remote+=Offer(pkg,"Private repository","No release found","","",0,"","No matching listing",stage="empty")
+                remote+=if(errors.isEmpty())Offer(pkg,"Private repository","No release found","","",0,"","No matching listing",stage="empty")
+                    else Offer(pkg,"Private repository","Check incomplete","","",0,"","Refresh this app to retry",stage="empty")
             check(spec==server)
             prefs.edit().putStringSet("protected",managed).apply()
             items+=remote

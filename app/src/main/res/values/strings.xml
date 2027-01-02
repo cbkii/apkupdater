@@ -278,8 +278,8 @@
     <string name="settings_utils_summary">Export, import, logs</string>
     <string name="settings_code_hosting">Code hosting</string>
     <string name="settings_stores">Stores</string>
-    <string name="source_order">Order of sources</string>
-    <string name="source_order_hint">The tiles follow this order, left to right.</string>
+    <string name="source_order">Arrange home tiles</string>
+    <string name="source_order_hint">This changes the layout only. Set download priority in Sources.</string>
     <string name="source_order_az">A–Z</string>
     <string name="done">Done</string>
     <string name="move_up_cd">Move up</string>

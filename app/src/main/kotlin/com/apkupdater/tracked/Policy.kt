@@ -134,7 +134,24 @@ object Policies {
     @Volatile private var inventoryVersions:Map<String,com.apkupdater.data.ui.AppInstalled> = emptyMap()
     fun inventory(pkgs:Set<String>){installed=pkgs}
     fun versions(apps:List<com.apkupdater.data.ui.AppInstalled>){
+        val previous=inventoryVersions
         inventoryVersions=apps.associateBy{it.packageName}
+        // Package broadcasts are already coalesced. Also notice replacements made
+        // while the process was stopped. Never start catalogue acquisition here.
+        if(!invalid && installedSyncNeeded() && (previous.isEmpty() || managed.any{
+            previous[it]?.lastUpdateTime!=inventoryVersions[it]?.lastUpdateTime
+        })) onEdit()
+    }
+    internal fun installedSyncNeeded():Boolean {
+        val acknowledged=prefs.getStringSet("syncedBuilds",null)
+        return managed.any { pkg ->
+            val current=inventoryVersions[pkg]
+            pkg in following && active(pkg) && when {
+                current==null -> acknowledged?.any{it.startsWith("$pkg:")}==true
+                acknowledged==null -> true
+                else -> "$pkg:${current.lastUpdateTime}" !in acknowledged
+            }
+        }
     }
     fun ignored(pkg:String)=pkg in installed && pkg !in following
     fun active(pkg:String)=!ignored(pkg) && !invalid && !prefs.getBoolean("pin:$pkg",false)
@@ -232,12 +249,20 @@ object Policies {
     fun requirePlay(pkgs:Collection<String>) {
         check(pkgs.all {allows(it,"Play")}) { "Play request no longer allowed" }
     }
-    fun batchChoice(cards:List<AppUpdate>):AppUpdate? {
-        val allowed=cards.filter(::batchEligible)
+    fun batchChoice(cards:List<AppUpdate>)=choose(cards.filter { !it.isInstalled && batchEligible(it) })
+
+    fun pending(cards:List<AppUpdate>)=cards.filter { !it.isInstalled && !it.watched && isUpgrade(it) }
+        .groupBy { it.packageName }.values.mapNotNull(::choose)
+
+    fun recommend(cards:List<AppUpdate>)=choose(cards.filter { !it.watched && !it.isInstalled && isUpgrade(it) })
+
+    private fun choose(allowed:List<AppUpdate>):AppUpdate? {
         val pkg=allowed.firstOrNull()?.packageName ?: return null
         require(allowed.all { it.packageName==pkg })
-        val order=Channels.expand(book.rules(pkg).asReversed().flatMap{it.order}+book.order)
-        return allowed.minWithOrNull(compareBy<AppUpdate>{
+        val order=book.priority(pkg)
+        return allowed.minWithOrNull(compareByDescending<AppUpdate>{u->
+            u.reviewOffer?.let {o->book.rules(pkg).any {it.preferredVariant==o.variantId}}==true
+        }.thenBy {
             val provider=it.reviewOffer?.provider ?: it.source.name
             if(book.rules(pkg).any{rule->rule.preferredSource==provider}) -2
             else if(it.reviewOffer?.let(::rank)==-1)-1 else order.indexOf(provider)
@@ -274,6 +299,9 @@ object Policies {
     fun permits(update:AppUpdate):Boolean {
         if(update.source!=com.apkupdater.data.ui.CustomServerSource) return update.reviewOffer==null && allows(update.packageName,update.source.name)
         val offer=update.reviewOffer ?: return false
+        if(offer.provider=="Direct asset" && !runCatching {
+            PolicyCodec.gson.fromJson(prefs.getString("links","[]"),Array<Follow>::class.java).toList().matches(offer)
+        }.getOrDefault(false))return false
         return offer.pkg==update.packageName && rank(offer)!=Int.MAX_VALUE &&
             prefs.getBoolean("enabled3",true) && !prefs.getBoolean("skip:"+offer.key,false) &&
             !prefs.getBoolean("skip:${offer.pkg}|${offer.publisher}|${offer.label}|${offer.revision}",false) &&

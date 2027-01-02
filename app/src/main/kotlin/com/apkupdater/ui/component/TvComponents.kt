@@ -1,5 +1,6 @@
 package com.apkupdater.ui.component
 
+import com.apkupdater.tracked.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.material3.OutlinedIconButton
@@ -504,7 +505,8 @@ fun TvInstalledItem(
     onOpenInfo:(String)->Unit={},
     onFindUpdates:(AppInstalled)->Unit={},
     selected:Boolean?=null,
-    onSelect:()->Unit={}
+    onSelect:()->Unit={},
+    onManage:()->Unit={onOpenInfo(app.packageName)}
 ) = TvFocusCard(Modifier) {
     Row(Modifier.fillMaxWidth().background(when{
         selected==true->MaterialTheme.colorScheme.secondaryContainer
@@ -513,14 +515,19 @@ fun TvInstalledItem(
     }),verticalAlignment=Alignment.CenterVertically) {
         if(selected!=null) androidx.compose.material3.Checkbox(selected,{onSelect()})
         Box(Modifier.weight(1f).clickable {
-            if(selected!=null)onSelect() else onOpenInfo(app.packageName)
+            if(selected!=null)onSelect() else onManage()
         }){
-            TvCommonItem(app.packageName,app.name,app.version+if(app.disabled)" · Disabled" else "",
+            TvCommonItem(app.packageName,app.name,app.version+when{
+                app.disabled->" · Disabled"
+                app.ignored->""
+                !Policies.active(app.packageName)->" · Paused"
+                Policies.book.behaviourFor(app.packageName)!="Update All"->" · "+Policies.book.behaviourFor(app.packageName)
+                else->""
+            },
                 installer=app.installedFrom.ifEmpty {installerLabel(app.installer)})
         }
         if(selected==null){
             com.apkupdater.tracked.SourcesAction(app.packageName,name=app.name)
-            if(!app.ignored)FindUpdatesButton(app,onFindUpdates)
             IconButton(onClick={onIgnore(app.packageName)}){
                 Icon(if(app.ignored)Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                     if(app.ignored)"Ignored · Track ${app.name}" else "Tracked · Ignore ${app.name}",
@@ -755,7 +762,8 @@ fun TvUpdateItem(
 						onUninstall = onUninstall,
 						enabled = !app.isInstalling,
 						modifier = Modifier.align(Alignment.Top),
-						focusRequester = trailingFocus
+						focusRequester = trailingFocus,
+                        skipRelease=if(!watched && !skipped && !app.isInstalled)({onIgnoreVersion(app.id)}) else null
 					)
 				}
 			}
@@ -795,7 +803,21 @@ fun TvUpdateItem(
 			)
 		}
 		alternatives?.invoke()
-        if (showFull) CardDetails(app.whatsNew, app.packageName, app.versionCode, app.oldVersionCode, app.arch)
+        val offer=app.reviewOffer
+        if(offer!=null){
+            val warning=when {
+                offer.verification.endsWith(" review")->"Check signing certificate"
+                offer.cert==PUBLIC_TEST->"Public test certificate"
+                offer.issue.isNotBlank()->"Cached release · retry to verify"
+                else->""
+            }
+            Column(Modifier.padding(horizontal=14.dp,vertical=2.dp)){
+                Text(listOf(offer.sourceTitle,offer.editionName).distinct().joinToString(" · "),
+                    style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                if(warning.isNotEmpty())Text(warning,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelLarge)
+                if(compact && expanded)Text(offer.publication+" · "+offer.verification,style=MaterialTheme.typography.bodySmall)
+            }
+        }else if (showFull) CardDetails(app.whatsNew, app.packageName, app.versionCode, app.oldVersionCode, app.arch)
 		// Takes up whatever height the card was given beyond its content — which happens only
 		// when a neighbour in the same row is taller (TvEqualRows) — so the action row sits at
 		// the bottom and lines up with the neighbour's. Zero in portrait, where a row is one card.
@@ -817,13 +839,14 @@ fun TvUpdateItem(
 				TvIgnoreVersionButton(app, onIgnoreVersion, skipped = true)
 			} else {
 				if (!app.isInstalled) {
-					TvIgnoreVersionButton(app, onIgnoreVersion, seen = watched)
+                    if(watched || headerTrailing==null)TvIgnoreVersionButton(app, onIgnoreVersion, seen = watched)
 				} else {
 					TvHideButton { onHide(app.id) }
 				}
 				if (app.reviewOffer != null) {
                     com.apkupdater.tracked.SourcesAction(app.packageName, review=true)
-                    if(!app.isInstalled) androidx.compose.material3.Button(onClick={onInstall(app.packageName)}) {
+                    if(app.isInstalling)TextButton(onClick={onCancel(app.id)}){Text("Cancel")}
+                    else if(!app.isInstalled) androidx.compose.material3.Button(onClick={onInstall(app.packageName)}) {
                         androidx.compose.material3.Text("Update")
                     }
                 } else {
@@ -985,7 +1008,8 @@ fun TvCardMoreButton(
 	onUninstall: (() -> Unit)?,
 	modifier: Modifier = Modifier,
 	enabled: Boolean = true,
-	focusRequester: FocusRequester? = null
+	focusRequester: FocusRequester? = null,
+    skipRelease:(()->Unit)?=null
 ) {
 	val context = LocalContext.current
 	val inPreview = LocalInspectionMode.current
@@ -1021,6 +1045,7 @@ fun TvCardMoreButton(
 			}
 		}
 		DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if(skipRelease!=null)DropdownMenuItem(text={Text("Skip this release")},onClick={open=false;skipRelease()})
 			if (onOpenAppInfo != null) {
 				DropdownMenuItem(
 					text = { Text(stringResource(R.string.app_info_cd)) },

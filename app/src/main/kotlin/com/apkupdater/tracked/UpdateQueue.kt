@@ -20,7 +20,7 @@ import java.io.File
 fun transferError(e:Exception):String=when(e){
     is ImportError -> e.explanation
     is PrivateSSH.Busy -> "Server busy. Retry when the current check finishes."
-    is PrivateSSH.Unavailable -> "Server command failed (${e.status}). Check Sources → connection and retry."
+    is PrivateSSH.Unavailable -> if(e.status<0)"Connection interrupted. Previous results retained. Check the connection and retry." else "Server command failed (${e.status}). Check Sources → connection and retry."
     is com.jcraft.jsch.JSchException -> "Check the private network and server pairing, then retry."
     is org.json.JSONException -> "Server response incomplete. Check server version and retry."
     is java.net.SocketTimeoutException -> "Transfer timed out. Check connectivity and retry."
@@ -170,8 +170,7 @@ class UpdateQueue(
         jobs.forEach{results[it]="Queued"}
         task=scope.launch(start=CoroutineStart.LAZY){
             try {
-                val routes=jobs.associateWith{Policies.book.installerFor(it.packageName)
-                    ?:prefs.getString("installer2","Always ask").orEmpty()}
+                val routes=jobs.associateWith{store.installerFor(it.packageName)}
                 val fallback=if(routes.values.any{it !in installerOptions.drop(1)})
                     CompletableDeferred<String>().also{choose=it}.await() else ""
                 choose=null

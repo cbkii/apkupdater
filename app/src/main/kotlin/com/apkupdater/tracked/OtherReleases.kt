@@ -68,7 +68,7 @@ private data class Results(val apps:List<ManualApp>,val issues:List<String>)
         }
     }
     if(results.apps.isEmpty() && results.issues.isEmpty() && !open)return
-    val label=if(results.apps.isEmpty())"Check source issues" else "Review other releases · ${results.apps.size} apps"
+    val label=if(results.apps.isEmpty())"Check source issues" else "Compare other releases · ${results.apps.size} apps"
     TextButton(onClick={open=true},modifier=Modifier.fillMaxWidth()){Text(label)}
     if(open){
         if(selected.isNotEmpty())SourceSheet(selected){selected=""}

@@ -4,6 +4,14 @@ import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 
+// Android keyboards may title-case the domain. Preserve release and file case.
+internal fun sourceAddress(text:String):String {
+    val value=text.trim().trimEnd('/')
+    val host=value.substringBefore("://").lowercase()+"://"+value.substringAfter("://").substringBefore('/').lowercase()
+    return if(host in setOf("https://github.com","https://gitlab.com") && value.startsWith(host,true))
+        host+value.drop(host.length) else value
+}
+
 private fun part(s: String) = URLEncoder.encode(s, "UTF-8").replace("+","%20")
 
 /** One exact asset. A tag subscription never silently changes to another tag. */
@@ -18,7 +26,9 @@ data class Asset(val owner: String, val repo: String, val tag: String?, val file
 
     companion object {
         fun release(url:String): Asset {
-            val page = url.trim().trimEnd('/')
+            val page = sourceAddress(url).let {
+                if(it.matches(Regex("https://github[.]com/[^/?#]+/[^/?#]+"))) it.removeSuffix(".git")+"/releases" else it
+            }
             val pattern = Regex("https://github[.]com/([^/?#]+)/([^/?#]+)/releases(?:/(latest|tag/[^/?#]+))?")
             val match = requireNotNull(pattern.matchEntire(page))
             val (owner, repo, kind) = match.destructured
@@ -27,7 +37,7 @@ data class Asset(val owner: String, val repo: String, val tag: String?, val file
         }
 
         fun parse(url: String): Asset {
-            val u = URI(url.trim())
+            val u = URI(sourceAddress(url))
             require(u.scheme == "https" && u.rawAuthority == "github.com" && u.rawFragment == null)
             val path = u.rawPath.removePrefix("/").split('/').map {
                 URLDecoder.decode(it.replace("+", "%2B"), "UTF-8")

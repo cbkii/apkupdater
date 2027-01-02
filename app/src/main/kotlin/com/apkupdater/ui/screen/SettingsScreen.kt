@@ -1,4 +1,5 @@
 package com.apkupdater.ui.screen
+import com.apkupdater.tracked.installerFor
 
 import android.os.Build
 import com.apkupdater.ui.component.TvFocus
@@ -235,7 +236,7 @@ fun Settings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = Padding
 			row("repos") {
 				SettingsCategory(
 					stringResource(R.string.settings_custom_repos),
-					stringResource(R.string.settings_repos_summary, viewModel.getCustomGitRepos().size),
+					stringResource(R.string.settings_repos_summary, viewModel.getCustomGitRepos().size+viewModel.releases.followed().size),
 					R.drawable.ic_github
 				) { viewModel.setCustomRepos() }
 			}
@@ -257,15 +258,7 @@ fun Settings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = Padding
 			row("install") {
 				SettingsCategory(
 					stringResource(R.string.settings_install),
-					// The first thing we ask a reporter whenever an install misbehaves — the three
-					// install paths fail in completely different ways. So it is on the front page.
-					stringResource(
-						when {
-							viewModel.getRootInstall() -> R.string.root_install
-							viewModel.getShizukuInstall() -> R.string.shizuku_install
-							else -> R.string.install_standard
-						}
-					),
+                    viewModel.releases.installerFor("")+" · APKs",
 					R.drawable.ic_install
 				) { viewModel.setInstall() }
 			}
@@ -326,7 +319,7 @@ fun SourcesSettings(viewModel: SettingsViewModel) {
             }
 
             row("private") {
-                SettingsCategory("Pairing and GitHub assets","Connection, subscriptions and matching",R.drawable.ic_custom_server){ visible=true }
+                SettingsCategory("Connection and diagnostics",if(viewModel.releases.server.isEmpty())"Pair your server" else viewModel.releases.lastRoute.ifEmpty{"Test connection · Home LAN"},R.drawable.ic_custom_server){ visible=true }
             }
         }
         if(visible) com.apkupdater.tracked.SourceSheet(panel=com.apkupdater.tracked.Panel.SOURCES){ visible=false }
@@ -598,7 +591,7 @@ fun InstallSettings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = 
         SettingsGroup {
 
             row("private") {
-                SettingsCategory("Verified APK installer","App Manager, Android or ask each time",R.drawable.ic_appstore){ visible=true }
+                SettingsCategory("Default APK installer",viewModel.releases.installerFor(""),R.drawable.ic_appstore){ visible=true }
             }
         }
         if(visible) com.apkupdater.tracked.SourceSheet(panel=com.apkupdater.tracked.Panel.INSTALL){ visible=false }
@@ -607,6 +600,9 @@ fun InstallSettings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = 
 		val firstRowFocus = remember { FocusRequester() }
 		RequestInitialTvFocus(firstRowFocus)
 		SettingsGroup {
+            row("legacyRoutes") {
+                Text("Native installer fallback · for sources without file handoff",modifier=Modifier.padding(14.dp))
+            }
 			row("root") {
 				SwitchSetting(
 					{ viewModel.getRootInstall() },
@@ -1125,6 +1121,15 @@ fun ToolsSettings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = Pa
 
 @Composable
 fun CustomRepos(viewModel: SettingsViewModel) = LazyColumn(Modifier.fillMaxSize()) {
+    item {
+        var editing by remember {mutableStateOf(false)}
+        com.apkupdater.tracked.Policies.epoch.collectAsStateWithLifecycle().value
+        val count=viewModel.releases.followed().size
+        SettingsGroup {
+            row("assets"){SettingsCategory("GitHub APK links","$count linked · Add or edit",R.drawable.ic_github){editing=true}}
+        }
+        if(editing)com.apkupdater.tracked.SourceSheet(panel=com.apkupdater.tracked.Panel.LINKS){editing=false}
+    }
 	item {
 		var repoUrl by remember { mutableStateOf("") }
 		var errorMsg by remember { mutableStateOf<String?>(null) }

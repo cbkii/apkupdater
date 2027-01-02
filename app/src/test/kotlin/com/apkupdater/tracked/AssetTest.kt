@@ -33,6 +33,28 @@ class AssetTest {
         }
     }
 
+    @Test fun linkedSourcesPreserveTagCaseAndIdentity(){
+        val project=Asset.release("https://github.com/example/tools")
+        assertEquals(project,Asset.release(root))
+        assertEquals(project,Asset.release("https://GitHub.com/example/tools"))
+        assertEquals("Case.APK",Asset.parse("HTTPS://GitHub.com/me/R/releases/download/Test/Case.APK").file)
+        assertTrue(runCatching { Asset.release("https://github.com.example.org/a/b") }.isFailure)
+        assertEquals(project,Asset.release("https://github.com/example/tools.git"))
+        assertEquals("v1.git",Asset.release("$root/tag/v1.git").tag)
+        val exact=project.copy(file="tool+arm64.apk",tag="v1")
+        val a=Follow("com.example.Fork",exact.subscription)
+        val duplicate=a.copy(url=a.url.replace("example/","EXAMPLE/")+"?download=1")
+        val later=a.copy(url=exact.copy(tag=null).subscription)
+        val tagged=a.copy(url=exact.copy(tag="V1").subscription)
+        assertEquals(listOf(a,later,tagged),mergeFollows(listOf(a),listOf(duplicate,later,tagged)))
+        val link=Offer(a.pkg,"Direct asset",exact.file,exact.page,"",0,"")
+        assertTrue(listOf(a).matches(link))
+        assertFalse(listOf(later).matches(link))
+        assertFalse(listOf(a).matches(link.copy(pkg="com.example.fork")))
+        assertEquals(listOf(a),importLinks("https://gitlab.com/example/test\napk-link-v1 ${a.pkg} ${a.url}\n"))
+        assertTrue(runCatching{importLinks("apk-link-v1 ${a.pkg} https://example.com/file.apk")}.isFailure)
+    }
+
     @Test fun rollingRelease() {
         fun revision(c:String,id:Long=1,time:String="day1")=assetRevision("sha256:"+c.repeat(64),id,time,100)
         assertNotEquals(revision("a"),revision("b"))

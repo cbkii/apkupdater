@@ -78,6 +78,8 @@ object PrivateSSH {
     fun <T> request(store: Tracked, spec: String, command: String, read: (InputStream)->T): T {
         require(command=="profiles2" || command=="profiles3" || command.matches(Regex("sync2 [A-Za-z0-9_-]{10,48000}")) ||
             command.matches(Regex("catalog[23] [a-f0-9]{64}( [A-Za-z0-9._]{3,220})?")) ||
+            command.matches(Regex("catalog4 [a-f0-9]{64} [a-f0-9]{32}( [A-Za-z0-9._]{3,220})?")) ||
+            command.matches(Regex("recover4 [a-f0-9]{64} [a-f0-9]{32}")) ||
             command.matches(Regex("fetch2 [a-f0-9]{64} [a-f0-9]{64}")))
         val (user,overlay,pin) = parse(spec)
         val lan=store.homeLan

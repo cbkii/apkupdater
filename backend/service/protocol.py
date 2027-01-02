@@ -354,9 +354,39 @@ def stream_current(token, sha, out):
         return True
 
 
+def health():
+    try:
+        last=read(R/"last-check.json")
+        return {k:last[k] for k in ("browser","channels","reused","reassessed","deferred","attempted","rows","durationMs")
+                if type(last.get(k)) is int and last[k]>=0}
+    except (ValueError,OSError,AttributeError):
+        return {}
+
+
+def recover(token, request):
+    state, idx = read(POLICY),read(INDEX)
+    receipt=idx.get("receipt",{})
+    need(token==state.get("token")==idx.get("token") and state.get("target",target_id())==target_id()
+         and request==receipt.get("request") and 0<=time.time()-receipt["at"]<300, "expired check")
+    answers=read(R/"results.json")
+    need(receipt["binding"]==digest([CONFIG,state,answers]),"state changed")
+    out=[]
+    for key in receipt["keys"]:
+        offer=answers[key]
+        row=state["items"][offer["pkg"]]
+        sha=offer["sha"]
+        need(permitted(row,offer["source"],offer["edition"],sha,offer["link"]), "excluded")
+        if sha:
+            need(variants.allowed(row,offer.get("variant","")) and
+                 unchanged(CACHE/(sha+".apk"),sha,offer["size"]), "file changed")
+        out.append(offer)
+    return dict(schema=2,token=token,packages=packages,offers=out,errors=receipt["errors"],
+                channels=channels.directory(),recovered=True)
+
+
 def brief():
     state=read(POLICY)
-    return dict(schema=2,smart=2,compact=True,target=target_id(),packages=packages,
+    return dict(schema=2,smart=2,compact=True,recovery=True,limits=limits(),lastCheck=health(),target=target_id(),packages=packages,
                 compareInstalled=[pkg for pkg,profile in CONFIG["apps"].items()
                                   if profile.get("baseline") and profile.get("edition")],
                 token=state.get("token",""),
@@ -381,6 +411,11 @@ def handle(command, out):
         elif re.fullmatch("sync2 [A-Za-z0-9_-]{10,48000}", command):
             raw = command[6:]
             res = accept(json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))))
+        elif re.fullmatch(r"catalog4 [a-f0-9]{64} [a-f0-9]{32}(?: [A-Za-z0-9._]{3,220})?",command):
+            _,token,request,*target=command.split()
+            res=catalog(token,*target,request=request)
+        elif re.fullmatch(r"recover4 [a-f0-9]{64} [a-f0-9]{32}",command):
+            res=recover(*command.split()[1:])
         elif re.fullmatch(r"catalog[23] [a-f0-9]{64}(?: [A-Za-z0-9._]{3,220})?", command):
             res = catalog(*command.split()[1:])
         elif re.fullmatch("fetch2 [a-f0-9]{64} [a-f0-9]{64}", command):
@@ -419,9 +454,11 @@ def handle(command, out):
             return
         else:
             raise ValueError("Unsupported")
+        if command.startswith(("catalog4 ","recover4 ")):
+            res["lastCheck"]=health()
         data = json.dumps(res, ensure_ascii=True, separators=(",", ":")).encode()
         need(len(data) < 1048576, "response too large")
-        if command.startswith("catalog3 "):
+        if command.startswith(("catalog3 ","catalog4 ","recover4 ")):
             import gzip
             data=gzip.compress(data,compresslevel=3)
         out.write(data)
@@ -548,7 +585,7 @@ def identify(offer, state, profile, ledger):
         offer["predecessor"] = old
 
 
-def catalog(token, only="", background=False):
+def catalog(token, only="", background=False, request=None):
     st = read(POLICY)
     need(st.get("target",target_id()) == target_id(), "sync target")
     need(token == st.get("token") and (not only or only in st["items"]), "stale")
@@ -641,6 +678,9 @@ def catalog(token, only="", background=False):
             fallback(t[5], t[6]),
             jobs.get(t[1], {}).get("next", 0) > time.time(),
             t[0],
+            # Do inexpensive discovery first within the same priority tier.
+            # Never reorder a user's providers or run fallback channels first.
+            t[5]=="rock",
             jobs.get(t[1], {}).get("browserAt", 0) if t[5]=="rock" else 0,
             jobs.get(t[1], {}).get("at", 0),
         ),
@@ -1007,7 +1047,9 @@ def catalog(token, only="", background=False):
     save_changed(R / "history.json", ledger)
     out = []
     files = {}
-    for o in answers.values():
+    keys=[]
+    deferred=0
+    for key,o in answers.items():
         pkg = o["pkg"]
         row = rules.get(pkg)
         if not row or not permitted(row, o["source"], o["edition"], o["sha"], o["link"]):
@@ -1020,6 +1062,13 @@ def catalog(token, only="", background=False):
             continue
         if o["sha"] and not variants.allowed(row,o.get("variant","")):
             continue
+        # Unattempted checks have no release to review. Keep real listings,
+        # actionable failures and detailed targeted responses.
+        if (request and not only and o["stage"]=="pending" and not o["sha"]
+                and not o.get("link") and o["issue"].startswith("Time budget")):
+            deferred+=1
+            continue
+        keys.append(key)
         out.append(o)
         if o["sha"] and row.get("behaviour")!="monitor":
             files[o["sha"]] = dict(
@@ -1039,7 +1088,8 @@ def catalog(token, only="", background=False):
         for sha, info in idx.get("files", {}).items():
             if info["pkg"] != only:
                 files.setdefault(sha, info)
-    save_changed(INDEX, dict(token=token, files=files))
+    if deferred:
+        errors.add(f"{deferred} source checks deferred by time limit. Refresh an app to check it separately.")
     stats.update(browser=cfg["browserAttempts"]-budget["browser"],channels=len(scanned),rows=len(out))
     if not only:
         import listings
@@ -1047,6 +1097,14 @@ def catalog(token, only="", background=False):
             stats["discardedBytes"]=listings.tidy(cfg)
         except OSError:
             errors.add("Temporary cache cleanup deferred")
+    index=dict(token=token,files=files)
+    if request:
+        # Recreate only the returned rows. Never copy APKs, extend fetch
+        # grants, repeat external reads or serve a different caller's result.
+        index["receipt"]=dict(request=request,at=int(time.time()),keys=keys,
+                              errors=sorted(errors),binding=digest([CONFIG,st,answers]))
+    save_changed(INDEX,index)
+    stats["durationMs"]=round((time.monotonic()-start)*1000)
     save_changed(R/"last-check.json",stats)
     return dict(
         schema=2,

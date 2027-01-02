@@ -14,6 +14,25 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 
 class PolicyTest {
+    @Test fun syncOnlyAfterManagedPackageReplacement(){
+        storage["following4"]=setOf(p)
+        storage["protected"]=setOf(p)
+        Policies.load(prefs)
+        Policies.inventory(setOf(p,q))
+        fun version(pkg:String,at:Long)=mock(AppInstalled::class.java).also{
+            doReturn(pkg).`when`(it).packageName
+            doReturn(at).`when`(it).lastUpdateTime
+        }
+        Policies.versions(listOf(version(p,1),version(q,1)))
+        assertTrue(Policies.installedSyncNeeded())
+        storage["syncedBuilds"]=setOf("$p:1")
+        Policies.versions(listOf(version(p,1),version(q,2)))
+        assertFalse(Policies.installedSyncNeeded())
+        Policies.versions(listOf(version(p,3),version(q,2)))
+        assertTrue(Policies.installedSyncNeeded())
+        Policies.track(setOf(p),false)
+        assertFalse(Policies.installedSyncNeeded())
+    }
     private val p="com.test.MixedCase"
     private val q="com.test.free"
     private val storage=mutableMapOf<String,Any?>()
@@ -122,6 +141,15 @@ class PolicyTest {
         assertSame(standard,Policies.batchChoice(listOf(standard,card(CustomServerSource,release.copy(cert=PUBLIC_TEST)))))
         Policies.save(Book(order=listOf("GitHub","Project")))
         assertSame(standard,Policies.batchChoice(listOf(server,standard)))
+        assertEquals(listOf(standard), Policies.pending(listOf(standard,server,standard)))
+        Policies.save(Book(order=listOf("Project","GitHub"),behaviour="Manual"))
+        assertSame(server,Policies.pending(listOf(standard,server)).single())
+        assertNull(Policies.batchChoice(listOf(standard,server)))
+        Policies.save(Book(order=listOf("Project","GitHub"),disabled=setOf("Project")))
+        assertSame(standard,Policies.pending(listOf(server,standard)).single())
+        assertSame(standard,Policies.batchChoice(listOf(server,standard)))
+        Policies.save(Book(behaviour="Monitor"))
+        assertTrue(Policies.pending(listOf(server,standard)).isEmpty())
         val tags=health(listOf(release,release.copy(failures=3,stage="mirror",issue="retry")),0){false}
         assertTrue(tags.containsAll(setOf("Check mirrors","Repeated failures","Alternative available")))
     }

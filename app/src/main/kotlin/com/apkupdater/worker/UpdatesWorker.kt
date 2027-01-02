@@ -67,7 +67,7 @@ class UpdatesWorker(
         updatesRepository.updates(scheduled=true).collect { found ->
             last = found
         }
-        val ordinary = last.filter { Policies.isUpgrade(it) && it.id !in skipped && !it.watched }
+        val ordinary = Policies.pending(last.filterNot { it.id in skipped })
         val state=applicationContext.getSharedPreferences("update-notices",0)
         val revisions=ordinary.map { it.id.toString() }.toSet()
         if (revisions.isNotEmpty() && revisions!=state.getStringSet("ordinary",emptySet())) {

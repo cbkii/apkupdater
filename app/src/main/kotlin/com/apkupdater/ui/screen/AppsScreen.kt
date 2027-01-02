@@ -1,5 +1,8 @@
 package com.apkupdater.ui.screen
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -80,14 +83,20 @@ fun AppsScreen(
                 filter.accepts(index.getValue(it.packageName))
         }.map{it.copy(ignored=Policies.ignored(it.packageName))}.orderedBy(AppsSort.from(sort))
     }
-    var collapsed by remember(filter.group){mutableStateOf(emptySet<String>())}
+    val setSaver=listSaver<Set<String>,String>(save={it.toList()},restore={it.toSet()})
+    var collapsed by rememberSaveable(filter.group,stateSaver=setSaver){mutableStateOf(emptySet<String>())}
+    var detail by rememberSaveable {mutableStateOf("")}
+    if(detail.isNotEmpty()){
+        val app=inventory.firstOrNull{it.packageName==detail}
+        SourceSheet(detail,find=app?.let{{detail="";onFindUpdates(it)}}){detail=""}
+    }
     val sections=remember(apps,index,filter.group){
         apps.groupBy{a->if(filter.group.isEmpty())"" else index.getValue(a.packageName)[filter.group].orEmpty()
             .map{tagName(it)}.sorted().joinToString(" · ").ifEmpty{"None"}}
     }
     val visible=remember(apps){apps.mapTo(linkedSetOf()){it.packageName}}
-    var selecting by remember { mutableStateOf(false) }
-    var selection by remember {mutableStateOf(emptySet<String>())}
+    var selecting by rememberSaveable { mutableStateOf(false) }
+    var selection by rememberSaveable(stateSaver=setSaver) {mutableStateOf(emptySet<String>())}
     val selected=selection.intersect(visible)
     var edit by remember { mutableStateOf(emptySet<String>()) }
     var more by remember {mutableStateOf(false)}
@@ -100,13 +109,19 @@ fun AppsScreen(
     if(edit.isNotEmpty()) SourceOrderDialog(edit,if(edit.size==1)apps.firstOrNull{it.packageName in edit}?.name.orEmpty() else "${edit.size} apps",
         onClose={edit=emptySet()})
     Column {
-        AppsTopBar(viewModel,selecting,{if(selecting)clear() else selecting=true},{reset()})
+        AppsTopBar(viewModel,selecting,{if(selecting)clear() else selecting=true},filter!=Facets() || query.isNotEmpty()){reset()}
         Column(Modifier.fillMaxWidth().padding(horizontal=12.dp)){
             TvTextField(value=query,onValueChange={selection=emptySet();viewModel.query.value=it},
                 placeholder={Text("Search apps or packages")},leadingIcon=Icons.Filled.Search,modifier=Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically){
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    AppFilterChip(filter==Facets(),"All"){change(Facets())}
+                    AppFilterChip(filter==Facets() && query.isEmpty(),"All"){reset()}
+                    if(filter.group.isNotEmpty())DismissFilter("By "+filter.group){change(filter.copy(group=""))}
+                    filter.picks.forEach { (group,values)->
+                        values.filterNot{group=="Tracking" && it in listOf("Tracked","Ignored","Paused")}.forEach {v->
+                            DismissFilter(tagName(v)){change(filter.toggle(group,v))}
+                        }
+                    }
                     for(t in listOf("Tracked","Ignored","Paused")){
                         AppFilterChip(t in filter.picks["Tracking"].orEmpty(),t){change(filter.toggle("Tracking",t))}
                     }
@@ -150,7 +165,7 @@ fun AppsScreen(
                             if(title !in collapsed)items(group,key={it.packageName}){app->
                             TvInstalledItem(app,onIgnore={Policies.track(setOf(it),app.ignored)},
                                 onOpenInfo={context.openAppInfo(it)},onFindUpdates=onFindUpdates,
-                                selected=if(selecting)app.packageName in selected else null,onSelect={toggle(app.packageName)})
+                                selected=if(selecting)app.packageName in selected else null,onSelect={toggle(app.packageName)},onManage={detail=app.packageName})
                             }
                         }
                     }
@@ -177,7 +192,7 @@ private fun AppFilterChip(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppsTopBar(viewModel: AppsViewModel,selecting:Boolean,toggle:()->Unit,reset:()->Unit) = TopAppBar(
+fun AppsTopBar(viewModel: AppsViewModel,selecting:Boolean,toggle:()->Unit,filtered:Boolean,reset:()->Unit) = TopAppBar(
 	title = { Text(stringResource(R.string.tab_apps)) },
 	colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.statusBarColor()),
 	navigationIcon = {
@@ -188,10 +203,10 @@ fun AppsTopBar(viewModel: AppsViewModel,selecting:Boolean,toggle:()->Unit,reset:
 	actions = {
         var local by remember {mutableStateOf(false)}
         if(local)SourceSheet(panel=Panel.LOCAL){local=false}
-        IconButton(onClick={local=true}){Icon(Icons.Default.FileOpen,"Import local APK")}
-        TextButton(onClick=reset){Text("Reset")}
+        if(!selecting)IconButton(onClick={local=true}){Icon(Icons.Default.FileOpen,"Import local APK")}
+        if(filtered)IconButton(onClick=reset){Icon(Icons.Default.Close,"Reset search and filters")}
         TextButton(onClick=toggle){Text(if(selecting)"Done" else "Select")}
-        AppsSortAction(viewModel)
+        if(!selecting)AppsSortAction(viewModel)
     }
 )
 
@@ -231,6 +246,12 @@ fun AppsSortAction(viewModel: AppsViewModel) {
 			}
 		}
 	}
+}
+
+@Composable private fun DismissFilter(label:String,clear:()->Unit){
+    InputChip(selected=true,onClick=clear,label={Text(label,maxLines=1)},trailingIcon={
+        Icon(Icons.Default.Close,"Remove $label",Modifier.size(18.dp))
+    })
 }
 
 @Composable

@@ -754,13 +754,13 @@ class SettingsViewModel(
 		val host = if (repo.platform == GitProvider.GITHUB) "github.com" else "gitlab.com"
 		val app = if (repo.installedPackageName.isNotEmpty()) " ${repo.installedPackageName}" else ""
 		"https://$host/${repo.user}/${repo.repo}$app\n"
-	}
+	} + releases.followed().joinToString("") { "apk-link-v1 ${it.pkg} ${it.url}\n" }
 
 	/** Writes [customReposText] to [uri]; the number written, or null when it failed. */
 	fun exportCustomReposToUri(uri: Uri): Int? = runCatching {
 		context.contentResolver.openOutputStream(uri)?.use { it.write(customReposText().toByteArray()) }
 			?: return null
-		prefs.customGitRepos.get().size
+		prefs.customGitRepos.get().size + releases.followed().size
 	}.getOrNull()
 
 	/**
@@ -772,8 +772,15 @@ class SettingsViewModel(
 	fun importCustomReposFromUri(uri: Uri): Pair<Int, Int>? = runCatching {
 		val text = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }
 			?: return null
-		val repos = parseCustomRepos(text)
-		if (repos.isEmpty()) null else mergeCustomGitRepos(repos)
+        val links=com.apkupdater.tracked.importLinks(text)
+        val repos = parseCustomRepos(text.lineSequence().filterNot { it.startsWith("apk-link-v1 ") }.joinToString("\n"))
+        if (repos.isEmpty() && links.isEmpty()) return null
+        val prior=releases.followed()
+        val next=com.apkupdater.tracked.mergeFollows(prior,links)
+        val (added,known)=if(repos.isEmpty())0 to 0 else mergeCustomGitRepos(repos)
+        if(next!=prior)releases.follow(next)
+        val delta=next.size-prior.size
+        (added+delta) to (known+links.size-delta)
 	}.getOrNull()
 
 	private fun parseCustomRepos(text: String): List<CustomGitRepo> {

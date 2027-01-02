@@ -26,7 +26,7 @@ fun appTags(a:AppInstalled,offers:List<Offer>,store:Tracked,updates:Set<String>)
     val rules=Policies.book.rules(p)
     val grouped=Policies.book.groups.filterValues{p in it.packages}.keys
     val exact=offers.firstOrNull{it.issue=="Installed file"}
-    val paused=store.pinned(p) || Policies.book.sources(p,p in Policies.managed).isEmpty()
+    val paused=store.pinned(p) || rules.any{it.mode=="paused"}
     val preferred=rules.lastOrNull{it.order.isNotEmpty() || it.favourite.isNotEmpty()}
     val owned=store.history(p).firstOrNull()?.substringAfter(" ","")?.substringBefore(" ").orEmpty()
     val origin=a.installedFrom.ifBlank{a.installer}.ifBlank{"Unknown"}
@@ -48,7 +48,7 @@ fun appTags(a:AppInstalled,offers:List<Offer>,store:Tracked,updates:Set<String>)
         "Update status" to buildSet{
             if(p in updates || Policies.baseline(p)?.let{base->base.code==a.versionCode && base.name==a.version && !paused && !Policies.ignored(p) && Policies.book.behaviourFor(p)!="Monitor" &&
                 upgrades(offers.filter{Policies.rank(it)!=Int.MAX_VALUE},base,rules).any{!store.skipped(it)}}==true)add("Update available")
-            if(offers.any{it.code==a.versionCode && it.code>0 && it.issue.isEmpty()})add("Changed rebuild")
+            if(Policies.baseline(p)?.let { b->offers.any{classify(it,b,rules)==ResultKind.Rebuild} }==true)add("Changed rebuild")
             if(offers.any{it.verification.contains("review")})add("Review required")
             if(offers.any{it.issue.isNotEmpty() && it.issue!="Installed file" && it.stage!="empty"})add("Failed check")
             if(isEmpty())add(when{exact!=null->"Current";offers.isNotEmpty()->"No verified update";else->"No check recorded"})

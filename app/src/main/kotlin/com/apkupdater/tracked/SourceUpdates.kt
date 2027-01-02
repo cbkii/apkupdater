@@ -42,10 +42,9 @@ fun Tracked.cards(apps: List<AppInstalled>,snapshot: Snapshot): List<AppUpdate> 
         val rules=Policies.book.rules(pkg)
         val eligible=upgrades(items.filter{Policies.rank(it)!=Int.MAX_VALUE},base,rules).filterNot(::skipped)
         val best=ranked(eligible).firstOrNull() ?: return@mapNotNull null
-        val status=if(best.issue.isNotBlank())"Upgrade · recheck file" else "Upgrade"
         AppUpdate(app.name, pkg, best.version.ifBlank { best.label }, base.name,
             best.code, base.code, CustomServerSource, iconUri = app.iconUri,
-            whatsNew = listOf(best.sourceTitle, best.editionName, status, best.verification).filter(String::isNotBlank).distinct().joinToString(" · "),
+            whatsNew = "",
             reviewOffer = best, id = ("review:" + best.key).hashCode())
     }
 }

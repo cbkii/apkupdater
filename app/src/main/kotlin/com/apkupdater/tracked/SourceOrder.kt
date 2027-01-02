@@ -26,7 +26,7 @@ import kotlin.math.abs
 fun displayName(s:String)=when(s){
     "Play"->"Google Play"
     "Project"->"Developer project"
-    "Direct asset"->"GitHub subscription"
+    "Direct asset"->"GitHub APK links"
     "Mod asset"->"GitHub mod builds"
     "Telegram"->"Telegram"
     "Other Telegram"->"Other Telegram"
@@ -91,7 +91,7 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
 
                     Logo(name)
                     Column(Modifier.weight(1f).padding(horizontal=8.dp,vertical=6.dp)){
-                        Text("${i+1}. $title",style=MaterialTheme.typography.titleSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
+                        Text(if(on)"${rank+1}. $title" else title,style=MaterialTheme.typography.titleSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
                         val hint=partial(name).ifBlank {block.ifBlank {when{
                             !on->"Off"
                             rank==0->"First choice"
@@ -99,10 +99,10 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
                         }}}
                         Text(hint,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    IconButton(enabled=i>0,onClick={move(name,-1)},modifier=Modifier.width(38.dp)){
+                    IconButton(enabled=i>0,onClick={move(name,-1)},modifier=Modifier.width(48.dp)){
                             Icon(Icons.Default.KeyboardArrowUp,"Move $title up")
                         }
-                        IconButton(enabled=i<order.lastIndex,onClick={move(name,1)},modifier=Modifier.width(38.dp)){
+                        IconButton(enabled=i<order.lastIndex,onClick={move(name,1)},modifier=Modifier.width(48.dp)){
                             Icon(Icons.Default.KeyboardArrowDown,"Move $title down")
                         }
                     Switch(on,{toggle(name,it)},modifier=Modifier.semantics { contentDescription=title })
@@ -121,7 +121,9 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
     var draft by remember {mutableStateOf(original)}
     var enabledStores by remember {mutableStateOf(storesAtOpen)}
     var error by remember {mutableStateOf("")}
-    var details by remember {mutableStateOf(false)}
+    var links by remember {mutableStateOf(false)}
+    val context=androidx.compose.ui.platform.LocalContext.current
+    val store=remember {Tracked(context)}
     var pack by remember {mutableStateOf(false)}
     val scroll=rememberScrollState()
 
@@ -167,13 +169,14 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
             Policies.save(draft)
         }.onSuccess{onClose()}.onFailure{if(enabledStores!=storesAtOpen)Policies.setStores(storesAtOpen);error="Could not save these rules."}
     }
-    Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false)){
+    fun back(){ if(links)links=false else onClose() }
+    Dialog(onDismissRequest=::back,properties=DialogProperties(usePlatformDefaultWidth=false)){
         Surface(Modifier.fillMaxSize()){
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=14.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    TextButton(onClick=onClose){Text("Back")}
-                    Text(if(global)"Global sources" else "Update sources",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-                    if(pkg!=null)TextButton(enabled=!edited,onClick={details=true}){Text("Details")}
+                    TextButton(onClick=::back){Text("Back")}
+                    Text(if(links)"Add source" else if(global)"Global sources" else "Update sources",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+
                 }
                 if(confirm.isNotEmpty())AlertDialog(onDismissRequest={confirm=""},
                     title={Text("Enable "+displayName(confirm)+"?")},
@@ -184,7 +187,7 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
                     })},
                     confirmButton={TextButton(onClick={toggle(confirm,true);confirm=""}){Text("Enable on save")}},
                     dismissButton={TextButton(onClick={confirm=""}){Text("Cancel")}})
-                if(details && pkg!=null)SourceSheet(pkg){details=false;onClose()}
+
                 if(pack)PackDialog(draft,targets,{pack=false}){draft=it;pack=false}
                 if(!global){
                     Text(name.ifBlank{pkg.orEmpty()},style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -196,14 +199,27 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
                     else if(pkg!=null && !Policies.active(pkg)) Text("Paused · Resume in Details")
                 }
                 if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                if(!links)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     TextButton(enabled=edited,onClick={draft=original;enabledStores=storesAtOpen}){Text("Reset")}
                     if(!global)TextButton(enabled=targets.any{it in draft.apps},onClick={draft=draft.resetSources(targets)}){Text("Use defaults")}
                     Spacer(Modifier.weight(1f))
                     Button(onClick={save()},enabled=edited){Text(if(targets.size>1)"Save · ${targets.size}" else "Save")}
                 }
                 HorizontalDivider()
-                Column(Modifier.weight(1f).verticalScroll(scroll),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                Column(Modifier.weight(1f).verticalScroll(if(links)rememberScrollState() else scroll),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                    if(pkg!=null){
+                        if(links){
+                            LinkedSources(store,pkg,emptyList())
+                            return@Column
+                        }
+                        val count=remember(revision){store.followed().count{it.pkg==pkg}}
+                        Text("${active.count{it in available}} enabled · "+if(draft.apps[pkg]?.let{it!=it.inheritSources()}==true)"App overrides" else "Inherited settings",
+                            style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.primary)
+                        OutlinedButton(enabled=!edited,onClick={links=!links}){
+                            Text(when(count){0->"Add source";1->"Add source · 1 linked APK";else->"Add source · $count linked APKs"})
+                        }
+                        if(edited)Text("Save or reset before editing links.",style=MaterialTheme.typography.bodySmall)
+                    }
                     val modes = targets.map{draft.apps[it]?.behaviour ?: inherited}.distinct()
                     val installers = targets.map{draft.apps[it]?.installer ?: inherited}.distinct()
                     Choices(if(global) behaviours else listOf(inherited)+behaviours,

@@ -54,6 +54,29 @@ class Tests(unittest.TestCase):
             self.assertFalse(p.brief()["syncCurrent"])
             with self.assertRaises(ValueError): response("catalog3 "+"0"*64)
 
+    def test_recover_completed_check_without_reacquiring(self):
+        import gzip
+        self.row.update(sources=[])
+        token=self.sync()["token"]
+        request="f"*32
+        def call(cmd):
+            out=io.BytesIO()
+            p.handle(cmd,out)
+            return json.loads(gzip.decompress(out.getvalue()))
+        response=call(f"catalog4 {token} {request}")
+        recover=f"recover4 {token} {request}"
+        with patch.object(p,"catalog",side_effect=AssertionError("reissued acquisition")):
+            self.assertEqual(dict(response,recovered=True),call(recover))
+            with self.assertRaises(ValueError): call(recover[:-1]+"a")
+            with self.assertRaises(ValueError): call("recover4 "+"0"*64+" "+request)
+            with patch.object(p.time,"time",return_value=p.time.time()+310):
+                with self.assertRaises(ValueError): call(recover)
+            with patch.dict(p.CONFIG,limits=dict(browserAttempts=2)):
+                with self.assertRaises(ValueError): call(recover)
+            save(root/"results.json",dict(changed={}))
+            with self.assertRaises(ValueError): call(recover)
+        self.assertIn("durationMs",p.brief()["lastCheck"])
+
     def test_conditional_and_shared_release_listing(self):
         import listings
         endpoint="https://api.github.com/repos/example/example/releases/latest"

@@ -1,4 +1,4 @@
-# APKUpdater service 3.1.9
+# APKUpdater service 3.1.10
 
 The Debian companion is optional. A restricted SSH command starts a process for each request. There is no daemon, new listener, cron job, inbound HTTP, password exchange or shared Telegram login. One service account serves one policy owner. The package contains no profiles, signing material, downloads or channel IDs. The architecture-independent package targets Debian 13 with Python 3.11 or later and native Android build tools.
 
@@ -7,7 +7,7 @@ The Debian companion is optional. A restricted SSH command starts a process for 
 Check the release hashes first. On the Debian host run
 
 ```sh
-sudo apt install ./apkupdater-service_3.1.9_all.deb
+sudo apt install ./apkupdater-service_3.1.10_all.deb
 apkupdater-service init
 apkupdater-service doctor
 ```
@@ -39,7 +39,7 @@ The optional baseline and upstream fields of an app are SHA-256 digests of autho
 ## Pair over Tailscale
 
 1. Use an already configured SSH server on port 22. Check the public RSA host key locally. APKUpdater expects a line containing the SSH username, the host's 100.64.0.0/10 IPv4 address and the second field from `/etc/ssh/ssh_host_rsa_key.pub`, separated by spaces. Verify the host identity independently.
-2. Enable Custom Server in Settings → Sources. Open Pairing and GitHub assets and enter that line. Android generates its own app key. Copy only its public part.
+2. Enable Custom Server in Settings → Sources. Open Connection and diagnostics and enter that line. Android generates its own app key. Copy only its public part.
 3. Run `apkupdater-service pair` on the server and paste the single public key line. Review the restricted entry it prints. Only the server owner should authorise that entry, ideally further restricted by the client's Tailscale address. Never give the app an unrestricted shell. The tool does not edit SSH trust.
 4. Run `apkupdater-service enable`, then Test connection on Android. Home → Custom Server runs the first check. A pairing from Preview 2 can retain its existing forced command via an administrator-owned adapter executing `/usr/bin/apkupdater-service serve`. Stop any older writer before switching. Preserve its private data and migrate feedback.json, history.json, index.json and verified cache files under an exclusive lock. Do not merge different users.
 
@@ -144,3 +144,9 @@ Optional top-level `limits` settings use the following defaults.
 A single-app refresh rechecks listings subject to provider backoff, reusing matching verified files. A recent web listing with the same structured revision and profile can reuse the file for up to a day. An invisible change at a mirror with identical metadata may take that long to surface. Telegram budgets and cooldowns apply independently. A new request scope uses its own cursor check and preserves other matching cached posts.
 
 Public validators require a fresh server response before reuse. A damaged validator forces a normal request. The metadata cap covers these validators only. Full checks never prune final APKs, private receipts or quarantine. Standalone prefetch remains opt-in with separate limits. APK transfers still check the full digest on the server and the receiving device. `doctor` reports counters from the most recent catalogue. Calls to a channel adapter can be cache hits, and browser attempts count dispatches rather than successful downloads.
+
+### Interrupted checks
+
+Protocol 2 advertises an optional recovery capability. Earlier clients keep using catalog2 or catalog3. A catalog4 request carries a random per-check identifier. If the response stream breaks, recover4 can read only that finished result, for up to five minutes. It rechecks the current policy token, target, source configuration, result binding and cached file metadata. It cannot start provider jobs, issue fresh download grants or extend their lifetime. A superseding check or changed state can invalidate recovery sooner. Files are still verified when served.
+
+The connection screen can show aggregate browser attempts, channel checks, reuse, reassessment, deferred work, elapsed time and server limits. Counts refer to source checks and may include several per app. Limits stay host-controlled. Configure them in the private server configuration. No new service or scheduled task is required.
