@@ -1,6 +1,6 @@
 # APKUpdater [![](https://github.com/rumboalla/apkupdater/workflows/Android%20Build/badge.svg)](https://github.com/rumboalla/apkupdater/actions?query=workflow%3A%22Android+Build%22)
 
-## Native preview 16
+## Native preview 17
 
 Use **Apps → Filters → Smart groups** for overlapping evidence-based views and bulk selection. Optional **On-device access** reads Magisk modules, superuser grants and Vector / LSPosed registrations locally on explicit request. Review or correct a match inside the app’s details. Classification never starts tracking or authorises a new source. The optional Debian service rotates waiting listings and resumes untried free mirrors on the next permitted check. See the [guide](USER_GUIDE.md).
 

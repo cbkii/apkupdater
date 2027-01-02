@@ -127,11 +127,14 @@ private fun SmartRule.correct(pkg:String,pick:String)=copy(
     val current by LocalScan.snapshot.collectAsState()
     val busy by LocalScan.busy.collectAsState()
     val message by LocalScan.message.collectAsState()
+    val picker=androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ){ uri-> if(uri!=null)scope.launch{LocalScan.update(context,source=uri)} }
     val small=MaterialTheme.typography.bodySmall
-    Text("Read Magisk modules, Vector / LSPosed and superuser grants on this device. Requires root. No background scans.",style=small)
+    Text("Read Magisk modules, Vector / LSPosed and superuser grants on this device. Magisk 31 requires approval in Superuser → +. No background scans.",style=small)
     current?.let { scan->
         val date=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT)
-        Text("Last scan · "+date.format(java.util.Date(scan.time)),style=MaterialTheme.typography.labelLarge)
+        Text((if(scan.imported)"Imported · " else "Last scan · ")+date.format(java.util.Date(scan.time)),style=MaterialTheme.typography.labelLarge)
         Text(listOf("M" to "Magisk", "V" to "Vector / LSPosed", "G" to "Superuser").joinToString("\n"){ (id,title)->
             val total=when(id){"M"->scan.modules.size;"V"->scan.vector;else->scan.grants}
             val count=scan.matches.count{(pkg,_)->Evidence.forApp(pkg).any{it in deviceSignals && it.startsWith(id)}}
@@ -149,4 +152,8 @@ private fun SmartRule.correct(pkg:String,pick:String)=copy(
         }
         if(current!=null)TextButton(enabled=!busy,onClick={scope.launch{LocalScan.update(context,true)}}){Text("Clear scan")}
     }
+    TextButton(enabled=!busy,onClick={picker.launch(arrayOf("text/plain","application/octet-stream"))}){
+        Text("Import device scan")
+    }
+    Text("Choose a trusted local scan from Termux if APKUpdater has no root access.",style=small)
 }

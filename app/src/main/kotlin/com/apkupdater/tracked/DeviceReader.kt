@@ -60,14 +60,14 @@ object DeviceReader {
         val magisk = listOf("/debug_ramdisk/magisk","/sbin/magisk","/system/bin/magisk",
             "/system/xbin/magisk","/data/adb/magisk/magisk").first { File(it).canExecute() }
         val proc = ProcessBuilder(magisk, "--sqlite",
-            "SELECT uid,until FROM policies WHERE policy=2 UNION ALL SELECT -1,0").start()
-        val marker = Regex("""uid=(-?\d+)\|until=(-?\d+)""")
+            "SELECT uid,until,policy FROM policies WHERE policy IN (2,3) UNION ALL SELECT -1,0,0").start()
+        val marker = Regex("""uid=(-?\d+)\|until=(-?\d+)\|policy=([023])""")
         return try {
             val rows = proc.inputStream.bufferedReader().useLines { lines ->
                 lines.take(4097).map { requireNotNull(marker.matchEntire(it)).groupValues }.toList()
             }
             check(proc.waitFor() == 0 && rows.size <= 4096 && rows.any { it[1] == "-1" })
-            rows.filter { it[1] != "-1" }.map { "G ${it[1]} ${it[2]}" }
+            rows.filter { it[1] != "-1" }.map { (if (it[3]=="3") "R " else "G ") + "${it[1]} ${it[2]}" }
         } finally { proc.destroy() }
     }
 

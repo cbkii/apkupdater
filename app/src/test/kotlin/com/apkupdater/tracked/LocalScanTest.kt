@@ -46,4 +46,15 @@ class LocalScanTest {
         assertTrue(snapshot().matches.isEmpty())
         assertFalse("MAGISK_ON" in current.matches.getValue(pkg).signals)
     }
+
+    @Test fun restrictedGrantsAndLocalImport(){
+        val lines=listOf("DEVICE1 100000","LOCAL1","R 10104 0 $pkg","OK G","END")
+        val local=importLocal(lines,listOf(app),100001)
+        assertTrue(local.imported)
+        assertEquals(setOf("GRANT_LIMITED"),local.matches.getValue(pkg).signals)
+        assertTrue(runCatching{importLocal(lines,listOf(app.copy(uid=10105)),100001)}.isFailure)
+        assertTrue(runCatching{importLocal(lines,listOf(app),90_000_000)}.isFailure)
+        assertTrue(runCatching{importLocal(lines,listOf(app),99000)}.isFailure)
+        assertTrue(runCatching{importLocal(lines,listOf(app.copy(pkg="org.unknown")),100001)}.isFailure)
+    }
 }

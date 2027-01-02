@@ -3,6 +3,7 @@ package com.apkupdater.tracked
 /** A signal describes one fact. It never changes tracking, the installed lineage or eligibility. */
 enum class Signal(val reason:String,val strong:Boolean=true) {
     GRANTED("Superuser allowed"),
+    GRANT_LIMITED("Restricted superuser grant"),
     VECTOR_ON("Vector / LSPosed enabled"),
     VECTOR_OFF("Vector / LSPosed disabled"),
     MAGISK_ON("Magisk module enabled"),
@@ -24,7 +25,7 @@ enum class Signal(val reason:String,val strong:Boolean=true) {
     SYSTEM("Android system or vendor package")
 }
 
-internal val deviceSignals=mapOf("GRANTED" to "ROOT","VECTOR_ON" to "HOOK","VECTOR_OFF" to "HOOK",
+internal val deviceSignals=mapOf("GRANTED" to "ROOT","GRANT_LIMITED" to "ROOT","VECTOR_ON" to "HOOK","VECTOR_OFF" to "HOOK",
     "MAGISK_ON" to "MODULE","MAGISK_OFF" to "MODULE","MAGISK_REMOVE" to "MODULE")
 
 data class SmartRule(

@@ -1,6 +1,6 @@
-# APKUpdater · Preview 16
+# APKUpdater · Preview 17
 
-Install the signed **APKUpdater-Tracked-preview16.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
+Install the signed **APKUpdater-Tracked-preview17.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
 
 ## Smart groups
 
@@ -12,13 +12,15 @@ For detected Xposed modules, **Add source** can fill in the conventional reposit
 
 ### Optional on-device scan
 
-In **Apps → Filters → On-device access**, tap **Scan with root**. Approve APKUpdater in your root manager if you want this access. A temporary grant is sufficient. You can also scan from **Settings → Backup and tools → Source policies → Smart groups**. Scanning is independent of the installer. Normal checks and startup never request a scan.
+In **Apps → Filters → On-device access**, tap **Scan with root**. On upstream Magisk 31.1, use **Superuser → +** and search **com.apkupdater.tracked**. The main list only shows configured policies. A new request may return immediately without a prompt. Revoke the grant afterwards if you only want a single scan. You can also scan from **Settings → Backup and tools → Source policies → Smart groups**. Scanning is independent of the installer. Normal checks and startup never request a scan.
 
 - **Superuser allowed** matches an unexpired Magisk allow row to a single installed app UID. Shared UIDs, denied requests and unrelated profiles do not count. Declaring a root permission alone is weaker evidence.
 - **Vector / LSPosed** matches registered module packages and separates enabled from disabled. The scan does not read target scopes. A configured module may still be inactive at runtime.
 - **Installed Magisk modules** lists module IDs, including disabled modules and pending removals. Only exact package or bundled descriptor matches associate modules with APKs. A standalone ZIP never becomes an APK update.
 
 The existing Root tools, Xposed modules and Module companions groups use this evidence. Filter by **On-device access** for direct matches alone, or select specific scan signals in a custom group. Your exclusions, priorities and tracking decisions still apply.
+
+**If APKUpdater has no grant**, you can instead use the optional [Termux helper](tools/apku-scan). It needs an existing Termux root grant, Python, and the Termux sqlite package for Vector. Review the file and run it with Python in Termux. Keep its output private. In APKUpdater choose **Apps → Filters → On-device access → Import device scan**, then **Termux → APKUpdater → Device-scan.txt**. Pick only a file you generated on this phone. The import checks the package and UID together, rejects scans older than 24 hours and labels the result as imported. Regenerate after permissions or apps change. Clear scan does not remove the Termux source file.
 
 The last successful snapshot stays in private, backup-excluded device storage. The server receives no grant or module lists. Refresh after changing permissions, modules or APKs. An unavailable manager is reported separately. If a previously available manager cannot be read, the previous snapshot stays in place. **Clear scan** removes the snapshot. Revoke any persistent approval separately in your root manager.
 
