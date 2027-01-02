@@ -41,6 +41,8 @@ fun appTags(a:AppInstalled,offers:List<Offer>,store:Tracked,updates:Set<String>)
     }
     return linkedMapOf(
         "Tracking" to buildSet{add(if(Policies.ignored(p))"Ignored" else "Tracked");if(paused)add("Paused")},
+        "Update behaviour" to setOf(if(Policies.ignored(p))"Ignored" else Policies.book.behaviourFor(p)),
+        "Update health" to health(offers,store.cacheTime(),store::skipped),
         "App type" to buildSet{add(if(a.system)"System" else "User");if(a.updatedSystem)add("Updated system");if(a.disabled)add("Disabled")},
         "Distribution" to setOf(distribution),
         "Update status" to buildSet{

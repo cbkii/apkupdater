@@ -398,7 +398,7 @@ abstract class InstallViewModel(
      * Downloads every part of [link] — RuStore's base and config splits (build 189) — under one
      * progress bar over their sum. A failure part-way deletes the parts already fetched.
      */
-    protected fun downloadParts(id: Int, link: Link.Splits): List<File> {
+    protected fun downloadParts(id: Int, link: Link.Splits, progress:(Long,Long)->Unit={_,_->}): List<File> {
         val total = link.parts.sumOf { it.size }
         if (total > 0) installLog.emitProgress(AppInstallProgress(id, 0L, total))
         val files = mutableListOf<File>()
@@ -406,7 +406,9 @@ abstract class InstallViewModel(
             var done = 0L
             link.parts.forEach { part ->
                 val offset = done
+                val notify=progress
                 files += downloader.downloadFile(part.link, id) { progress, _ ->
+                    notify(offset+progress,total)
                     if (total > 0) installLog.emitProgress(AppInstallProgress(id, offset + progress, total))
                 }
                 // The part's own size, not the file's: the file is the APK unpacked from it.
@@ -424,7 +426,7 @@ abstract class InstallViewModel(
      * verifying each file's SHA-256 checksum when Play provides one. Deletes already-fetched
      * temp files on any failure so no corrupted partial stays behind.
      */
-    protected suspend fun downloadPlayFiles(id: Int, link: Link.Play): List<Pair<AppFile, File>> {
+    protected suspend fun downloadPlayFiles(id: Int, link: Link.Play, notify:(Long,Long)->Unit={_,_->}): List<Pair<AppFile, File>> {
         val files = link.getInstallFiles()
         if (files.isEmpty()) return emptyList()
         val totalSize = files.sumOf { it.size }
@@ -435,6 +437,7 @@ abstract class InstallViewModel(
             files.forEach { playFile ->
                 val offset = downloadedSoFar
                 val file = downloader.downloadFile(playFile.url, id) { progress, _ ->
+                    notify(offset+progress,totalSize)
                     if (totalSize > 0) installLog.emitProgress(AppInstallProgress(id, offset + progress, totalSize))
                 }
                 verifyPlayFileSha256(file, playFile.sha256)

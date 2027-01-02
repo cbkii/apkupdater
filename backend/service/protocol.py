@@ -1,7 +1,7 @@
 import base64, contextlib, datetime, hashlib, io, json, re, shutil, time, zipfile, tempfile
 from pathlib import Path
 from common import *
-import assets, metadata
+import assets, metadata, routes
 from free_links import approved_mirror
 
 providers = ["Telegram", "RockMods", "Other Telegram", "Mod asset", "Project", "Direct asset"]
@@ -16,7 +16,7 @@ def digest(obj):
 
 
 def accept(req):
-    need(req.get("schema") == 2 and set(req) == {"schema", "base", "items"}, "version")
+    need(req.get("schema") == 2 and set(req)-{"device"} == {"schema", "base", "items"}, "version")
     st = read(POLICY)
     channelKeys = {channels.identity(c) for c in CONFIG.get("channels", [])}
     rules = req["items"]
@@ -33,10 +33,11 @@ def accept(req):
         need(pkg in packages or set(row["sources"]) <= {"Direct asset"}, "profile")
         need(re.fullmatch("[a-f0-9]{64}|", row.get("signer", "")), "signer")
         need(
-            set(row) - {"links", "signer", "individual"}
+            set(row) - {"links", "signer", "individual", "behaviour"}
             == {"sources", "only", "ignore", "prefer", "skip", "code", "history"},
             "fields",
         )
+        need(row.get("behaviour","batch") in ("monitor","manual","batch","preload"),"behaviour")
         need(
             isinstance(row["sources"], list)
             and type(row.get("individual", False)) == bool
@@ -58,15 +59,22 @@ def accept(req):
                 and all(type(x) == str and len(x) <= 512 for x in row[key]),
                 "values",
             )
-    token = digest(rules)
+    device = req.get("device")
+    if device is not None:
+        need(isinstance(device,dict) and set(device)=={"sdk","abi"},"device")
+        targets.profile("android",device["sdk"],device["abi"])
+    activate(device)
+    token = digest([rules, target_id()]) if TARGETS.get("active") or device else digest(rules)
     if st.get("token", "") not in (req["base"], token):
         return dict(schema=2, conflict=True, token=st["token"])
-    if st.get("token") != token:
-        save(POLICY, dict(token=token, items=rules, at=int(time.time())))
+    if st.get("token") != token or time.time()-st.get("at",0)>600:
+        save(POLICY, dict(token=token, items=rules, device=device, target=target_id(), at=int(time.time())))
     # A policy sync changes the session token. Retain only still-authorised,
     # recent receipts. Never extend their timestamp or trust the old rules.
     index = read(INDEX)
-    if index and index.get("token") != token:
+    if st.get("target",target_id()) != target_id():
+        save(INDEX,dict(token=token,files={}))
+    elif index and index.get("token") != token:
         save(INDEX, revalidate(index, rules, token, int(time.time())))
     return dict(schema=2, token=token, conflict=False)
 
@@ -267,6 +275,7 @@ def recover_file(st, sha):
     # Renew only a recorded release from a current, permitted mapping.
     # No arbitrary cache reads. The caller rechecks the file before streaming.
     for o in read(R / "results.json").values():
+        if o.get("target",target_id()) != target_id(): continue
         if o.get("sha") != sha or o.get("issue") or o.get("stage") != "cached":
             continue
         pkg, source, label, link = o["pkg"], o["source"], o["edition"], o["link"]
@@ -295,7 +304,9 @@ def mirror_file(item, job, link, start, pkg):
     job["edit"] = item["edited"]
     errors = []
     job["routes"] = errors
-    for mirror in links[:3]:
+    ordered = routes.mirrors(links)
+    if not ordered: return "", "Mirrors cooling down · retry later or import"
+    for mirror in ordered[:3]:
         host = mirror.split("/")[2]
         try:
             elapsed = time.monotonic()-start
@@ -303,18 +314,44 @@ def mirror_file(item, job, link, start, pkg):
             if re.fullmatch("[0-9a-f]{64}", result):
                 if expected and result != expected:
                     result = "digest mismatch"
-                elif inspect_apk.inspect(result)["meta"]["pkg"] != pkg:
+                elif (meta:=inspect_apk.inspect(result)["meta"])["pkg"] != pkg:
                     result = "package mismatch"
+                elif targets.mismatch(meta,CONFIG):
+                    result = "incompatible variant"
                 else:
+                    routes.record(mirror,"tg",host,"verified")
                     job["mirror"] = mirror
                     return result, ""
         except Exception as exc:
             result = type(exc).__name__
+        if not result.startswith(("Browser deferred","Browser unavailable")):
+            routes.record(mirror,"tg",host,routes.reason(result))
         errors.append(host + " · " + result[:65])
     return "", " / ".join(errors)
 
 
+def stream_current(token, sha, out):
+    # Read-only grants can stream concurrently. Expiry and quarantine
+    # still use the exclusive recovery path below.
+    with lease(shared=True):
+        st,idx=read(POLICY),read(INDEX)
+        obj=idx.get("files",{}).get(sha)
+        if not obj or not 0<=time.time()-obj["at"]<14400 or idx.get("token")!=token:
+            return False
+        row=st["items"].get(obj["pkg"])
+        need(st["token"]==token and st.get("target",target_id())==target_id(),"stale")
+        need(row and row.get("behaviour")!="monitor" and permitted(row,obj["source"],obj["label"],sha,obj["link"]),"excluded")
+        f=locate(sha)
+        try:checkfile(f,sha,obj["size"])
+        except ValueError:return False
+        with f.open("rb") as stream:
+            shutil.copyfileobj(stream,out,1024*1024)
+        return True
+
+
 def handle(command, out):
+    if re.fullmatch("fetch2 [a-f0-9]{64} [a-f0-9]{64}",command):
+        if stream_current(*command.split()[1:],out):return
     need((R / "enabled").is_file(), "disabled")
     # A profile ping takes an atomic snapshot even while an acquisition holds the writer lease.
     with contextlib.nullcontext() if command == "profiles2" else lease(), contextlib.redirect_stdout(
@@ -322,7 +359,7 @@ def handle(command, out):
     ):
         if command == "profiles2":
             res = dict(
-                schema=2,
+                schema=2, smart=1, target=target_id(),
                 packages=packages,
                 token=read(POLICY).get("token", ""),
                 channels=channels.directory(),
@@ -338,6 +375,7 @@ def handle(command, out):
             _, token, sha = command.split()
             st = read(POLICY)
             idx = read(INDEX)
+            need(st.get("target",target_id()) == target_id(), "sync target")
             need(st["token"] == token, "stale")
             if idx.get("token") != token:
                 idx = dict(token=token, files={})
@@ -347,6 +385,7 @@ def handle(command, out):
                 obj = recover_file(st, sha)
             need(
                 0 <= time.time() - obj["at"] < 14400
+                and st["items"][obj["pkg"]].get("behaviour")!="monitor"
                 and permitted(st["items"][obj["pkg"]], obj["source"], obj["label"], sha, obj["link"]),
                 "unavailable",
             )
@@ -403,12 +442,21 @@ def proof(pkg, row, src, label, link, sha, stamp, profile, ledger):
     if row.get("signer") and row["signer"] != m["cert"]:
         verdict = "signer review"
         notes.append("Signer changed · check forward rotation on device")
-    if m["abi"] and not set(m["abi"]).intersection(CONFIG.get("abi", m["abi"])):
-        verdict = "architecture review"
-    if m["minimum"] > CONFIG.get("sdk", 35):
-        verdict = "SDK review"
+    verdict = targets.mismatch(m, CONFIG) or verdict
     if sha in [v.split()[-1] for v in row["history"] if v.split()]:
         notes.append("Previously confirmed on this device")
+    confirmed = {v.split()[-1] for v in row["history"] if v.split()}
+    continued = any(x["sha"] in confirmed and x["cert"]==m["cert"] for x in history)
+    if continued:
+        notes.insert(0,"Previously installed from this edition · same certificate")
+    if history and prev and prev!=sha:
+        same = [h for h in history if h["code"]==m["code"] and h["sha"]!=sha]
+        if same:
+            notes.insert(0,"Repeated build number · different bytes" if len(same)>1 else "Updated file · build number reused")
+        elif any(h["version"]==m["version"] and h["code"]<m["code"] for h in history):
+            notes.insert(0,"Same display version · Android build increased")
+        elif any(h["code"]>m["code"] for h in history):
+            notes.insert(0,"Version code below earlier release · check edition")
     if not history or history[0]["sha"] != sha:
         history = [
             dict(sha=sha, code=m["code"], version=m["version"], at=int(time.time()), cert=m["cert"])
@@ -432,12 +480,13 @@ def proof(pkg, row, src, label, link, sha, stamp, profile, ledger):
             verification=verdict,
             evidence="\n".join(notes)[:3000],
         ),
-        facts=facts,
+        facts=facts, learned=continued,
     )
 
 
-def catalog(token, only=""):
+def catalog(token, only="", background=False):
     st = read(POLICY)
+    need(st.get("target",target_id()) == target_id(), "sync target")
     need(token == st.get("token") and (not only or only in st["items"]), "stale")
     rules = st["items"]
     tasks = []
@@ -448,7 +497,7 @@ def catalog(token, only=""):
     jobs = read(R / "jobs.json")
     ledger = read(R / "history.json")
     idx = read(INDEX)
-    old = read(R / "results.json")
+    old = {k:v for k,v in read(R / "results.json").items() if v.get("target",target_id())==target_id()}
     answers = {}
 
     def remaining():
@@ -457,6 +506,7 @@ def catalog(token, only=""):
     for pkg, row in rules.items():
         if only and only != pkg:
             continue
+        if background and row.get("behaviour")!="preload": continue
         p = CONFIG["apps"].get(pkg, {})
         for n, src in enumerate(row["sources"]):
 
@@ -538,14 +588,18 @@ def catalog(token, only=""):
                 # Exclude successful or deferred apps from a shared fallback lookup too.
                 feeds[arg["id"]] = {k: v for k, v in feeds[arg["id"]].items() if eligible_fallback(k)}
         job = jobs.get(key, {})
-        fresh = not only and 0 <= time.time() - job.get("success", 0) < 1800
+        if job.get("target",target_id())!=target_id():
+            job = {}
+        job["target"]=target_id()
+        monitor = row.get("behaviour")=="monitor"
+        fresh = (not only or background) and 0 <= time.time() - job.get("success", 0) < 1800
         retry = time.time() < job.get("next", 0) and not any(
             reason in job.get("error","") for reason in ("Multiple free mirrors", "browser controls unavailable")
         )
         prior = old.get(key)
         if remaining() < 6 or retry or (fresh and prior):
             if (
-                prior
+                not monitor and prior
                 and prior.get("sha")
                 and permitted(row, src, label, prior["sha"], prior["link"])
                 and time.time() - job.get("success", 0) < 14400
@@ -578,18 +632,29 @@ def catalog(token, only=""):
             need(shutil.disk_usage(CACHE).free > 1400000000, "low disk space")
             if kind in ("github", "project"):
                 if kind == "github":
-                    link, stamp, a = acquisition.github(arg, session)
+                    if assets.can_roll(src, arg, row):
+                        a=assets.release(arg,session,rolling=True)
+                        link,stamp=a["page"],a["stamp"]
+                    else: link, stamp, a = acquisition.github(arg, session)
                 else:
                     a = projects.release(pkg, {pkg: arg})
                     link, stamp = a["page"], a["stamp"]
                 if not permitted(row, src, label, a["sha"], link):
                     job.update(next=0, error="")
                     continue
+                if monitor:
+                    answers[key]=dict(put(row,src,label,link,a.get("version",a["name"]),"monitor",stamp=stamp),pkg=pkg)
+                    job.update(next=0,error="")
+                    continue
                 stage = "transfer"
                 sha = acquisition.fetch(a)
             elif kind == "rock":
                 item = acquisition.listing(p)
                 link, version = item["link"], item["version"]
+                if monitor:
+                    answers[key]=dict(put(row,src,label,link,version,"monitor"),pkg=pkg)
+                    job.update(next=0,error="")
+                    continue
                 if item["issue"] == "Different edition":
                     issue = "Different edition · verify variant"
                 elif (
@@ -605,32 +670,47 @@ def catalog(token, only=""):
                 else:
                     stage = "browser"
                     index = job.get("index", int(p.get("mirror", 0)))
-                    routes = []
-                    for offset in range(5):
+                    failures = []
+                    for offset,current in enumerate(routes.slots(index)):
                         elapsed = time.monotonic() - start
                         if elapsed > 245 or (not only and offset and remaining() < 25):
                             break
-                        current = (index + offset) % 5
+                        if current>=item.get("routeCount",5): continue
+                        item.pop("routeHost",None)
                         result = acquisition.browser(item, current, elapsed)
+                        ref = link+"#"+version
+                        slot = f"rock:{current}"
+                        host = item.get("routeHost","")
                         if re.fullmatch("[0-9a-f]{64}", result):
-                            sha = result
-                            job["index"] = current
-                            break
-                        routes.append(f"{current + 1} · {result[:76]}")
+                            try:
+                                meta=inspect_apk.inspect(result)["meta"]
+                                if meta["pkg"]!=pkg: result="package mismatch"
+                                elif targets.mismatch(meta, CONFIG): result="incompatible variant"
+                                else:
+                                    routes.record(ref,slot,host,"verified")
+                                    sha = result
+                                    job["index"] = current
+                                    break
+                            except (ValueError,zipfile.BadZipFile):
+                                result="invalid APK"
+                        if result=="mirror absent": continue
+                        if host or item.get("routeCount"):
+                            routes.record(ref,slot,host,routes.reason(result))
+                        failures.append(f"{current + 1} · {result[:76]}")
                         job["index"] = (current + 1) % 5
-                        if not result.startswith(("owner verification on ", "unapproved redirect", "missing file on ",
+                        if not result.startswith(("owner verification on ", "rate limit", "ad-block prompt", "package mismatch", "invalid APK", "incompatible variant", "unapproved redirect", "missing file on ",
                                                  "no supported download on ", "ZincDrive", "Mirror or control")):
                             break
-                    job["routes"] = routes
+                    job["routes"] = failures
                     if not sha:
-                        issue = " / ".join(routes)[:160] + " · retry or import from Source"
+                        issue = " / ".join(failures)[:160] + " · retry or import from Source"
             elif kind == "telegram":
                 stage = "publisher"
                 ident = arg["id"]
                 if ident not in scanned:
                     scanned[ident] = {}
                     try:
-                        scanned[ident] = channels.releases(arg, feeds[ident])
+                        scanned[ident] = channels.releases(arg, feeds[ident], not background)
                     except Exception as ex:
                         scanned[ident] = channels.releases(arg, feeds[ident], False)
                         errors.add(
@@ -649,7 +729,7 @@ def catalog(token, only=""):
                 item = scanned[ident].get(pkg)
                 if not item:
                     if (
-                        prior
+                        not monitor and prior
                         and prior.get("sha")
                         and 0 <= time.time() - job.get("success", 0) < 7 * 86400
                         and permitted(row, src, label, prior["sha"], prior["link"])
@@ -676,6 +756,10 @@ def catalog(token, only=""):
                 stamp = datetime.datetime.fromtimestamp(
                     item.get("published", item["edited"]), datetime.timezone.utc
                 ).strftime("%Y-%m-%d %H:%M UTC")
+                if monitor:
+                    answers[key]=dict(put(row,src,label,link,item.get("advertisedVersion",""),"monitor",stamp=stamp),pkg=pkg)
+                    job.update(next=0,error="")
+                    continue
                 if item["doc"]:
                     stage = "attachment"
                     sha = channels.document(arg, pkg, p, item)
@@ -695,12 +779,14 @@ def catalog(token, only=""):
                 stage = "verification"
                 result = proof(pkg, row, src, label, link, sha, stamp, p, ledger)
                 answers[key] = dict(result, pkg=pkg)
+                job["failures"]=0
                 job.update(success=now, next=0, error="", link=link, sha=sha, version=version)
             else:
                 need(False, issue)
         except Exception as exc:
             if isinstance(exc, zipfile.BadZipFile):
                 issue = "Archive layout ambiguous · static payload review unavailable"
+            job["failures"]=job.get("failures",0)+1
             reason = issue or (
                 str(exc)
                 if str(exc)
@@ -716,13 +802,15 @@ def catalog(token, only=""):
                     "low disk space",
                     "Free link unconfirmed · wait for a refreshed post",
                     "multiple advertised digests",
+                    "Select a compatible project asset",
+                    "Exact or unique versioned asset unavailable",
                 )
                 else type(exc).__name__
             )
             issue = stage + " · " + reason[:200] + ("" if issue else " · retry later")
             if (
                 prior
-                and prior.get("sha")
+                and not monitor and prior.get("sha")
                 and time.time() - job.get("success", 0) < 7 * 86400
                 and (CACHE / (prior["sha"] + ".apk")).is_file()
                 and permitted(row, src, label, prior["sha"], prior["link"])
@@ -766,6 +854,10 @@ def catalog(token, only=""):
         for key, value in old.items():
             if value["pkg"] != only:
                 answers.setdefault(key, value)
+    for key,offer in answers.items():
+        offer["target"]=target_id()
+        offer["failures"]=jobs.get(key,{}).get("failures",0)
+        offer["lastSuccess"]=jobs.get(key,{}).get("success",0)
     save(R / "results.json", answers)
     save(R / "history.json", ledger)
     out = []
@@ -782,7 +874,7 @@ def catalog(token, only=""):
         if only and only != pkg:
             continue
         out.append(o)
-        if o["sha"]:
+        if o["sha"] and row.get("behaviour")!="monitor":
             files[o["sha"]] = dict(
                 pkg=pkg,
                 size=o["size"],

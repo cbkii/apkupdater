@@ -19,7 +19,8 @@ data class Offer(
     val pkg:String, val publisher:String, val label:String, val origin:String,
     val revision:String, val bytes:Long, val date:String, val issue:String="",
     val code:Long=0, val version:String="", val download:String="", val cert:String="", val hint:String="",val stage:String="metadata",
-    val evidence:String="",val verification:String="unverified",val local:Boolean=false,val channel:Channel?=null,val facts:Facts?=null
+    val evidence:String="",val verification:String="unverified",val local:Boolean=false,val channel:Channel?=null,val facts:Facts?=null,
+    val learned:Boolean=false,val failures:Int=0,val lastSuccess:Long=0
 ) {
     val remote get() = download.isEmpty() && !local
     val sourceKey get() = "$pkg|$publisher|$label|$origin"
@@ -50,6 +51,7 @@ class Tracked(context:Context) {
             Policies.rank(o)!=Int.MAX_VALUE || o.stage=="empty"
         }) }
     }
+    fun cacheTime()=prefs.getLong("lastAcquisition",0)
     fun clearCatalog(){ prefs.edit().remove("catalog").apply(); Policies.changed() }
     fun protectedPackages()=followed().map { it.pkg }.toSet()+prefs.getStringSet("protected",emptySet()).orEmpty()
     fun last(o:Offer):String {
@@ -102,6 +104,7 @@ class Tracked(context:Context) {
     }
 
     private fun describe(o:Offer, previous:Snapshot?):Offer {
+        if(o.stage=="monitor")return o.copy(hint="Monitoring only")
         if(o.issue.isNotEmpty() && !o.recoverable) return o
         val pkg=installed(o.pkg) ?: return o.copy(issue="App missing")
         val file=pkg.applicationInfo?.sourceDir?.let(::File)
@@ -116,6 +119,8 @@ class Tracked(context:Context) {
         if(o.remote) return o.copy(hint=when{
             o.code>pkg.code()->"Higher version code • verify APK"
             o.code<pkg.code()->"Lower code • Android may reject this build"
+            o.evidence.contains("Repeated build number")->"Rolling build · different file"
+            o.evidence.contains("Updated file ·")->"Rebuilt · version code unchanged"
             else->"Same code • verify file"
         })
         val old=previous?.items?.firstOrNull { it.sourceKey==o.sourceKey }
@@ -154,7 +159,7 @@ class Tracked(context:Context) {
     fun rememberInstall(pkg:String,stamp:String) {
         prefs.edit().putString("history:"+pkg,(listOf(stamp)+history(pkg)).distinct().take(8).joinToString("\n")).apply()
     }
-    private fun sync(spec:String,profiles:Set<String>,links:List<Follow>,eligible:Set<String>?):String {
+    private fun sync(spec:String,profiles:Set<String>,links:List<Follow>,eligible:Set<String>?,smart:Boolean):String {
         val items=JSONObject()
         for(p in profiles+links.map {it.pkg}){
             val current=installed(p) ?: continue
@@ -172,8 +177,11 @@ class Tracked(context:Context) {
             }
             val skipped=prefs.getStringSet("skips:$p",emptySet()).orEmpty().toList().takeLast(40)
             val row=JSONObject()
+            if(smart)row.put("behaviour",when(Policies.book.behaviourFor(p)){
+                "Monitor"->"monitor"; "Manual"->"manual"; "Pre-download"->"preload"; else->"batch"
+            })
             if(Channels.names.isNotEmpty())row.put("individual",true)
-            items.put(p,row.put("links",descriptors).put("sources",org.json.JSONArray(sources))
+            items.put(p,row.put("links",descriptors).put("sources",org.json.JSONArray(if(!smart && Policies.book.behaviourFor(p)=="Monitor")emptyList() else sources))
                 .put("only",exclusive.firstOrNull().orEmpty())
                 .put("ignore",org.json.JSONArray(chain.flatMap {it.ignore}.map(Channels::choice).distinct()))
                 .put("prefer",Channels.choice(chain.lastOrNull {it.favourite.isNotEmpty()}?.favourite.orEmpty()))
@@ -181,6 +189,8 @@ class Tracked(context:Context) {
                 .put("history",org.json.JSONArray(history(p))))
         }
         val body=JSONObject().put("schema",2).put("base",prefs.getString("syncToken","")).put("items",items)
+        if(smart)body.put("device",JSONObject().put("sdk",android.os.Build.VERSION.SDK_INT)
+            .put("abi",org.json.JSONArray(android.os.Build.SUPPORTED_ABIS.toList())))
         val enc=android.util.Base64.encodeToString(body.toString().toByteArray(),11)
         if(enc.length>48000)throw PolicyLimit()
         check(enabled && !Thread.currentThread().isInterrupted)
@@ -211,10 +221,11 @@ class Tracked(context:Context) {
                 if(syncGeneration.get()!=generation || !enabled || server.isBlank() || conflict || Policies.invalid)return@synchronized
                 runCatching {
                     val spec=server
-                    val profiles=request(spec,"profiles2").also{directory(it)}.getJSONArray("packages")
+                    val capabilities=request(spec,"profiles2").also{directory(it)}
+                    val profiles=capabilities.getJSONArray("packages")
                     val packages=(0 until profiles.length()).map{profiles.getString(it)}.toSet()
                     Policies.protect(packages)
-                    sync(spec,packages,followed(),null)
+                    sync(spec,packages,followed(),null,capabilities.optInt("smart")>0)
                 }.onFailure { android.util.Log.i("APKUpdater","Rules pending next check") }
             }
         }
@@ -261,7 +272,7 @@ class Tracked(context:Context) {
             val profiles=hello.getJSONArray("packages")
             val managed=(0 until profiles.length()).map { profiles.getString(it) }.toSet()
             Policies.protect(managed)
-            val token=sync(spec,managed,links,eligible)
+            val token=sync(spec,managed,links,eligible,hello.optInt("smart")>0)
             val requested=managed+links.map { it.pkg }
             check(enabled && startBook==Policies.book && selection==Policies.following && enabledBefore.intersect(stores.toSet())==Policies.global().intersect(stores.toSet()) && !Thread.currentThread().isInterrupted)
             val data=if(only.isEmpty() || only in requested)
@@ -290,8 +301,9 @@ class Tracked(context:Context) {
                     r.getString("sha"),r.getLong("size"),r.getString("date"),issue,
                     r.getLong("code"),r.getString("version"),cert=r.getString("cert"),stage=r.getString("stage"),evidence=r.getString("evidence"),verification=r.getString("verification"),
                     channel=r.optJSONObject("channel")?.let{gson.fromJson(it.toString(),Channel::class.java)},
+                    learned=r.optBoolean("learned"),failures=r.optInt("failures"),lastSuccess=r.optLong("lastSuccess"),
                     facts=r.optJSONObject("facts")?.let{gson.fromJson(it.toString(),Facts::class.java)})
-                if(issue.isBlank())require(hex64.matches(entry.revision) && hex64.matches(entry.cert) &&
+                if(issue.isBlank() && entry.stage!="monitor")require(hex64.matches(entry.revision) && hex64.matches(entry.cert) &&
                     entry.bytes in 1..629145600 && entry.code>0)
                 if(Policies.rank(entry)!=Int.MAX_VALUE)remote+=entry
             } catch(e:Exception) {
@@ -311,13 +323,13 @@ class Tracked(context:Context) {
         check(!Thread.currentThread().isInterrupted && spec==server && links==followed() && Policies.book==startBook)
         check(enabled)
         val snapshot=Snapshot(if(errors.isNotEmpty() && items.none { it.issue.isBlank() }) previous?.checked ?: 0L else System.currentTimeMillis(),items.distinctBy { it.key+"|"+it.version }.map { describe(it,previous) },errors)
-        prefs.edit().putBoolean("tracked2",true).putString("catalog",gson.toJson(snapshot)).apply()
+        prefs.edit().putLong("lastAcquisition",snapshot.checked).putBoolean("tracked2",true).putString("catalog",gson.toJson(snapshot)).apply()
         Policies.changed()
         snapshot
     }
 
     fun fetch(o:Offer, target:File, progress:(Long)->Unit):String {
-        require(enabled && Policies.rank(o)!=Int.MAX_VALUE && o.actionable && !pinned(o.pkg) && !skipped(o) && cache()?.items?.any { it.key==o.key && it.actionable && it.bytes==o.bytes && it.cert==o.cert }==true)
+        require(Policies.book.behaviourFor(o.pkg)!="Monitor" && enabled && Policies.rank(o)!=Int.MAX_VALUE && o.actionable && !pinned(o.pkg) && !skipped(o) && cache()?.items?.any { it.key==o.key && it.actionable && it.bytes==o.bytes && it.cert==o.cert }==true)
         fun receive(stream:InputStream):String {
             val sum=MessageDigest.getInstance("SHA-256")
             var total=0L

@@ -99,7 +99,8 @@ class UpdatesRepository(
         onSourceComplete: ((Int, Int, List<String>) -> Unit)? = null,
         onSourceAnswered: ((Source) -> Unit)? = null,
         only: Source? = null,
-        scheduled: Boolean = false
+        scheduled: Boolean = false,
+        target: String? = null
     ) = flow<List<AppUpdate>> {
         fun include(source: Source) = isEnabled(source) && (only == null || only == source)
         appsRepository.getApps().collect { result ->
@@ -109,7 +110,7 @@ class UpdatesRepository(
                 // Their cards come back marked, for the Updates tab's other side.
                 val watched = watchList.notInstalled().associateBy { it.packageName }
 
-                val filtered = (apps.filter { !it.ignored } + watched.values.map { it.toAppInstalled() })
+                val filtered = (apps.filter { !it.ignored } + watched.values.map { it.toAppInstalled() }).filter{target==null || it.packageName==target}
                 fun eligible(source: Source) = Policies.eligible(filtered,source.name){it.packageName}
                 val sourceNames = mutableListOf<String>()
                 val sourceFlows = mutableListOf<Flow<List<AppUpdate>>>()
@@ -203,7 +204,8 @@ class UpdatesRepository(
                         // can choose where to install from (e.g. avoid ApkMirror in
                         // favor of GitHub/F-Droid for direct install).
                         emit(found.filter(Policies::permits)
-                            .filter { it.reviewOffer != null || !isVersionDowngrade(it.oldVersion, it.version) }
+                            .filter{Policies.book.behaviourFor(it.packageName)!="Monitor"}
+                            .filter { it.reviewOffer != null || it.oldVersionCode>0 && it.versionCode>it.oldVersionCode || !isVersionDowngrade(it.oldVersion, it.version) }
                             .mapNotNull { update ->
                                 val seen = watched[update.packageName] ?: return@mapNotNull update
                                 // The version already seen, from a source that compares by name

@@ -1,0 +1,11 @@
+[Unit]
+Description=Optional APKUpdater pre-downloads
+
+[Timer]
+OnActiveSec=15min
+OnUnitInactiveSec=1h
+RandomizedDelaySec=5min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

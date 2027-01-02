@@ -37,7 +37,8 @@ def approved_mirror(link):
         isinstance(link, str)
         and not restricted(link)
         and re.fullmatch(
-            r"https://(?:uploadrar\.com|upfilesgo\.com)/[a-zA-Z0-9_-]{5,20}", link
+            r"https://(?:(?:uploadrar\.com|upfilesgo\.com|frdl\.my|mega4upload\.net|devuploads\.com|zdrive\.to)/[a-zA-Z0-9_-]{5,32}(?:\.html)?|"
+            r"(?:www\.)?mediafire\.com/file/[a-zA-Z0-9_-]{5,32}/[A-Za-z0-9._%+-]{1,180}\.apk/file|gofile\.io/d/[A-Za-z0-9_-]{5,24})", link
         )
     )
 

@@ -1,4 +1,4 @@
-# APKUpdater service 3.1.5
+# APKUpdater service 3.1.6
 
 The Debian companion is optional. A restricted SSH command starts a process for each request. There is no daemon, new listener, cron job, inbound HTTP, password exchange or shared Telegram login. One service account serves one policy owner. The package contains no profiles, signing material, downloads or channel IDs. The architecture-independent package targets Debian 13 with Python 3.11 or later and native Android build tools.
 
@@ -7,7 +7,7 @@ The Debian companion is optional. A restricted SSH command starts a process for 
 Check the release hashes first. On the Debian host run
 
 ```sh
-sudo apt install ./apkupdater-service_3.1.5_all.deb
+sudo apt install ./apkupdater-service_3.1.6_all.deb
 apkupdater-service init
 apkupdater-service doctor
 ```
@@ -76,3 +76,40 @@ For an already configured Telegram channel that backs up the RockMods website, t
 Product edition names are independent from download tiers. The adapter checks link labels before returning free mirror coordinates. Mirror-only rows from older adapters need a refreshed post with the new checks. The next permitted scan reprocesses a regular page under the current rules. No extra Telegram request is made. Eligible free mirrors are tried sequentially. A single advertised digest must match before a release is offered. Keep the bundled adapter and service together. Google Play references are package metadata only. Paid links and links to the store cannot serve as download targets.
 
 Browser checks wait for visible, enabled public controls and respect countdowns within the transfer deadline. Ambiguous variants, login prompts and challenges require owner review. No challenge solver, authentication or account transfer is used. Run `python3 -IB backend/test_browser.py` from the repository with the existing Playwright environment for a network-offline Chromium fixture.
+
+## Preview 10 · installation targets and transfer policy
+
+Protocol 2 advertises `smart: 1` on `profiles2`. A compatible client sends its API level and ordered supported ABIs with each sync. A server-local profile takes precedence. Each service account has one active target and policy owner. Use separate accounts for concurrently independent devices. No phone model, serial or Telegram login needs to travel.
+
+```sh
+apkupdater-service target
+apkupdater-service target set handset 36 arm64-v8a
+apkupdater-service target set tablet 33 arm64-v8a armeabi-v7a
+apkupdater-service target use handset
+apkupdater-service target reset
+apkupdater-service mirrors
+```
+
+Run Check after switching. Reset restores automatic selection on the next sync, with the legacy config as fallback. A changed profile invalidates the previous file grants on sync. Package metadata, ABI and signature checks still run at the destination. A developer project pattern may cover several architectures. Ambiguous equal matches need a narrower pattern. Exact direct subscriptions and tagged assets stay pinned. For unpinned configured mod assets, a unique version-number substitution can follow a changing filename. The module never infers patch parity from name similarity.
+
+Mirror statistics are private. Each release route contributes a single latest sample for 30 days, capped at 600 entries. A verified package counts once. The table separates host families, domain suffixes and numbered website slots. Two neutral pseudocounts reduce noise. Suffix history is a weak hint for new hosts only. A challenge sets a temporary host cooldown for external links. Public wait controls are respected. Complete any login or challenge yourself and import the resulting APK. A different certificate still requires individual review.
+
+## Optional proactive cache
+
+Off until enabled by the service account. Add a `prefetch` object in the private config if desired. Defaults are shown below.
+
+```json
+{"prefetch":{"limitMiB":1024,"perFileMiB":320,"rateKiB":2048,"days":3,"freshnessHours":24}}
+```
+
+Select **Pre-download** on Android, sync and try `apkupdater-service prefetch`. One invocation prepares at most one currently authorised direct developer, F-Droid or GitHub asset. The least recently tried mapping goes first. A recent phone sync, newer build, compatible target and matching installed certificate are required. The command skips stale policy, public test keys and review cases. It reserves disk headroom, uses a transfer speed cap and revalidates policy before publishing. An exact URL, asset timestamp, size and digest identify reusable bytes. The separate staging limit applies to unclaimed prefetch files. Files moved to the ordinary catalogue follow normal cache rules. Telegram reads and browser workflows stay on demand.
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now apkupdater-prefetch.timer
+systemctl --user list-timers apkupdater-prefetch.timer
+journalctl --user -u apkupdater-prefetch.service -n 10
+systemctl --user disable --now apkupdater-prefetch.timer
+```
+
+The optional hourly job runs at idle I/O priority with a CPU quota and a memory limit. Stop the timer before rollback or removal. The installer never starts it. Old clients do not opt into background preparation. Before downgrading the server, use a compatible client and restore matching pre-upgrade private state while disabled. A newer client suppresses monitor-only server queries if the older service lacks the capability.

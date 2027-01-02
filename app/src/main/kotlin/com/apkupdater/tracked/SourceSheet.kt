@@ -159,6 +159,12 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL }
             Switch(enabled,{store.toggle("schedule");enabled=store.scheduled})
             Text("Include in scheduled checks", Modifier.padding(start=8.dp))
         }
+        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+            var before by remember {mutableStateOf(prefs.getBoolean("refreshBefore",false))}
+            Switch(before,{before=it;prefs.edit().putBoolean("refreshBefore",it).apply()})
+            Text("Refresh before download",Modifier.padding(start=8.dp))
+        }
+        Text("Off by default. Failed transfers still get one targeted recovery attempt.")
         Text("Also enable scheduled checks in APKUpdater settings. Files stay on the server until you request them.")
 
         }else if(policy){
@@ -219,6 +225,11 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL }
             val rows=remember(snap,revision){store.ranked(snap?.items.orEmpty().filter {it.pkg==pkg})}
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 if(!store.enabled)Text("Enable ${Policies.serverName} in Settings → Sources to check for releases.")
+                val issues=health(snap?.items.orEmpty().filter{it.pkg==pkg},store.cacheTime(),store::skipped)
+                if(issues.isNotEmpty()){
+                    Text(issues.joinToString(" · "),style=MaterialTheme.typography.bodyMedium)
+                    TextButton(enabled=!busy && store.enabled,onClick={refresh(pkg)}){Text("Retry this app")}
+                }
                 if(store.conflict)Button(enabled=!busy,onClick={store.keepLocal();refresh()}){Text("Replace server rules with local choices")}
 
                 snap?.takeIf {it.checked>0}?.let {Text("Last check · "+DateFormat.getDateTimeInstance().format(Date(it.checked)),style=MaterialTheme.typography.bodySmall)}

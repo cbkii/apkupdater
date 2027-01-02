@@ -3,6 +3,7 @@
 from pathlib import Path
 import sys, runpy, os, hashlib, re, json, time, urllib.parse as url, signal
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from targets import rank
 from free_links import permitted_url, restricted
 
 allowed = (
@@ -90,46 +91,73 @@ def free_control(node):
             and (not destination or permitted(url.urljoin(node.page.url, destination))))
 
 
+def pending_control(node):
+    # An anchor can report is_enabled() even while the publisher is still
+    # generating its link. Re-read the controls after the page updates.
+    return node.evaluate("""e => e.matches('[aria-disabled=true],.disabled,[disabled]') ||
+        getComputedStyle(e).pointerEvents === 'none'""")
+
+
 def variant(page, item, idx, deadline):
-    # Wait for a public, enabled control. A countdown is never shortened or skipped.
+    # Wait for the publisher's enabled controls. Never choose between tied editions.
     stop = min(deadline - 5, time.monotonic() + 45)
     while time.monotonic() < stop:
         if block(page):
             return None, "variant challenge"
         matches = {}
-        platforms = {}
         for el in page.locator("a:visible,button:visible").all()[:120]:
-            t = " ".join(el.inner_text().split())
-            if not re.match(r"(?i)^(?:link [1-5]$|(?:free )?download\b)", t):
+            title = " ".join(el.inner_text().split())
+            if not re.match(r"(?i)^(?:link [1-5]$|(?:free )?download\b)", title):
                 continue
-            if not el.is_enabled() or not free_control(el):
+            if not el.is_enabled() or not free_control(el) or pending_control(el):
                 continue
-            if re.fullmatch(r"Link [1-5]", t, re.I):
+            if re.fullmatch(r"Link [1-5]", title, re.I):
                 lines = el.evaluate('e=>e.parentElement.parentElement.innerText.trim()').splitlines()
-                family = lines[0]
-                android = re.fullmatch(r"Download \(Android (\d+)\+\)",family,re.I)
-                if android and item.get("variant") == "Normal Version|Universal":
-                    # Pick the highest compatible Android floor, not the first mirror.
-                    api = {8:26,9:28,10:29,11:30,12:31,13:33,14:34,15:35,16:36,17:37}.get(int(android[1]))
-                    if api and api <= item.get("sdk",0) and len(lines)>1 and re.search(
-                        item.get("abiPattern","universal"),lines[1],re.I
-                    ):
-                        platforms.setdefault(api,{}).setdefault(tuple(lines[:3]),[]).append(el)
+                family = lines[0] if lines else ""
+                pattern = item.get("variant","Normal Version|Universal")
+                android = re.fullmatch(r"Download \(Android [0-9.L]+\+\)",family,re.I)
+                if restricted(family) or not (re.search(pattern, family, re.I)
+                    or android and pattern == "Normal Version|Universal"):
                     continue
-                if restricted(family) or not re.search(item.get("variant", "Normal Version|Universal"), family, re.I):
+                text = " ".join(lines[:3])
+            else:
+                text = title
+                if item.get("customVariant") and not re.search(item["variant"], text, re.I):
                     continue
-                matches.setdefault(family, []).append(el)
-            elif re.search(item.get("abiPattern", "universal"), t, re.I):
-                matches.setdefault(t, []).append(el)
-        if platforms:
-            matches.update(platforms[max(platforms)])
-        if len(matches) > 1:
-            return None, "multiple compatible variants"
+            if item.get("abiPattern") and not re.search(item["abiPattern"], text, re.I):
+                continue
+            score = rank(text, item.get("abis",[]), item.get("sdk",0))
+            if score is None or score == (0,0) and not item.get("abiPattern"):
+                continue
+            matches.setdefault((score,text), []).append(el)
         if matches:
-            links = next(iter(matches.values()))
-            return links[idx % len(links)], ""
+            top = max(score for score,_ in matches)
+            choices = [els for (score,_),els in matches.items() if score == top]
+            if len(choices)>1:
+                return None, "multiple compatible variants"
+            links = choices[0]
+            print("routes",len(links),flush=True)
+            if not 0 <= idx < len(links):
+                return None,"mirror absent"
+            return links[idx],""
         page.wait_for_timeout(800)
     return None, "no free compatible control before deadline"
+
+
+def obstacle(body):
+    if re.search(r"(?i)too many requests|rate limit exceeded|download limit reached",body):
+        return "rate limit"
+    if re.search(r"(?i)(?:disable|turn off|detected|pause).{0,30}ad.?(?:block|filter)|ad.?block(?:er)? (?:detected|enabled)",body):
+        return "ad-block prompt"
+    if re.search(r"(?i)are you human|verify (?:you|that)|access denied|attention required|checking your browser|robot check|verify to download|complete (?:the )?captcha",body):
+        return "owner verification"
+    return ""
+
+
+def countdown(body):
+    return bool(re.search(
+        r"(?i)(?:please wait|ready in|available (?:in|after)|generating|download (?:in|starts in)|countdown|wait for)[^\d\n]{0,18}(?:[1-9]\d*\s*(?:sec|s\b)|(?:\d+:)?\d{1,2}:[0-5]\d\b)",
+        body))
 
 
 def protect_redirects(ctx, page):
@@ -152,7 +180,7 @@ def protect_redirects(ctx, page):
 
 
 def run(k, item, idx=0):
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import sync_playwright, Error
     limit = min(260, max(1, int(item.get("transferLimit", 185))))
     deadline = time.monotonic() + limit
     signal.alarm(min(185, limit))
@@ -192,7 +220,15 @@ def run(k, item, idx=0):
         if item.get("mirror"):
             if not permitted(item["mirror"]):
                 return "unapproved mirror"
-            page.goto(item["mirror"], wait_until="domcontentloaded", timeout=25000)
+            try:
+                response=page.goto(item["mirror"],wait_until="domcontentloaded",timeout=25000)
+                if response and response.status in (404,410):return "missing file on "+url.urlsplit(item["mirror"]).hostname
+                if response and response.status==429:return "rate limit on "+url.urlsplit(item["mirror"]).hostname
+            except Error:
+                # A direct attachment cancels Chromium navigation. Only the
+                # associated download event can turn that into a transfer.
+                page.wait_for_timeout(900)
+                if not downloads:raise
         else:
             if not address(item["link"]):
                 return "unapproved listing"
@@ -214,10 +250,12 @@ def run(k, item, idx=0):
                 return reason
             el.click()
         acted = set()
+        last_host = ""
         for i in range(196):
             if time.monotonic() >= deadline - 3:
                 return "public download wait expired"
-            page.wait_for_timeout(1000)
+            if ctx.pages: ctx.pages[-1].wait_for_timeout(1000)
+            else: return "unapproved redirect • open publisher page"
             if downloads:
                 break
             if len(acted) >= 4 and i > 188:
@@ -227,19 +265,21 @@ def run(k, item, idx=0):
                 return "unapproved redirect • open publisher page"
             p = active[-1]
             body = p.locator("body").inner_text(timeout=5000)[:15000]
-            if "Page Not Found" in body:
-                return "missing file on " + str(url.urlsplit(p.url).hostname)
-            if p.locator(
-                'iframe[src*="captcha"],iframe[src*="challenge"],input[type=password],.cf-turnstile'
-            ).count() or re.search(
-                "are you human|verify (?:you|that)|disable your ad|access denied|attention required|checking your browser|robot check|verify to download|turn off.*ad.block",
-                body,
-                re.I,
-            ):
-                return "owner verification on " + str(url.urlsplit(p.url).hostname)
-            if re.search(r"(?:please wait|ready in|available in|generating)[^0-9\n]{0,15}[1-9]\d*\s*(?:sec|s\b)", body, re.I):
+            host = url.urlsplit(p.url).hostname
+            if not i or last_host != host:
+                print("visit",host,flush=True)
+                last_host = host
+            if re.search(r"(?i)page not found|file (?:was |has been )?(?:removed|deleted|not found)",body):
+                return "missing file on " + host
+            if p.locator('iframe[src*="captcha"],iframe[src*="challenge"],input[type=password],.cf-turnstile').count():
+                return "owner verification on " + host
+            reason = obstacle(body)
+            if reason:
+                return reason + " on " + host
+            if countdown(body):
                 continue
             choices = []
+            pending = False
             for n in (
                 p.locator("a:visible,button:visible,input[type=submit]:visible")
                 .filter(has_text=re.compile("download|generate|free|link", re.I))
@@ -259,6 +299,9 @@ def run(k, item, idx=0):
                     and (p.url, label) not in acted
                     and free_control(n)
                 ):
+                    if pending_control(n):
+                        pending = True
+                        continue
                     choices.append((n, label))
             explicit = [x for x in choices if x[1].lower().startswith("free download")]
             if explicit:
@@ -267,21 +310,22 @@ def run(k, item, idx=0):
                 n, label = choices[0]
                 print("stage", url.urlsplit(p.url).hostname, len(acted) + 1, flush=True)
                 acted.add((p.url, label))
-                n.click()
+                n.click(timeout=min(20000,max(1000,(deadline-time.monotonic())*1000)))
             elif len(choices) > 1:
                 return "multiple download targets"
             if (
                 i > 29
                 and not choices
+                and not pending
                 and not re.search("wait|second|preparing|loading|generating", body, re.I)
             ):
                 break
         if not downloads:
-            if "zdrive.to" in p.url and any(
+            if last_host and "zdrive.to" in last_host and any(
                 t[1].lower() == "start download process" for t in acted
             ):
                 return "ZincDrive • final download control unavailable • open source and import"
-            return "no supported download on " + str(url.urlsplit(p.url).hostname)
+            return "no supported download on " + (last_host or "mirror")
         if len(downloads) != 1 or not permitted(downloads[0].url):
             return "ambiguous transfer"
         x = downloads[0]

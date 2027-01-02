@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.apkupdater.data.ui.AppUpdate
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withPermit
 import java.io.File
 
 fun transferError(e:Exception):String=when(e){
@@ -49,12 +50,12 @@ internal fun managerQueue(items:List<Intent>):Intent {
 class UpdateQueue(
     private val store:Tracked,private val scope:CoroutineScope,
     private val standard:suspend (AppUpdate,(Long,Long)->Unit)->File,
+    private val refresh:suspend (AppUpdate)->AppUpdate?,
     private val cancelStandard:(Int)->Unit,private val confirmed:(AppUpdate)->Unit
 ){
     private val results=mutableStateMapOf<AppUpdate,String>()
     private var count by mutableIntStateOf(0)
     private var task by mutableStateOf<Job?>(null)
-    private var current by mutableStateOf<AppUpdate?>(null)
     private var choose by mutableStateOf<CompletableDeferred<String>?>(null)
     private var warning by mutableStateOf<String?>(null)
     private var approval:CompletableDeferred<Unit>?=null
@@ -99,57 +100,108 @@ class UpdateQueue(
             }
             job.ensureActive()
             r.result.blocking?.let{throw ImportError(it)}
-            val code=store.app.packageManager.getPackageArchiveInfo(r.file.path,0)?.code()
+            val code=if(r.bundle)r.splitCode else store.app.packageManager.getPackageArchiveInfo(r.file.path,0)?.code()
             if(code==null || u.versionCode>0 && code!=u.versionCode)
                 throw ImportError("Version changed. Check for updates again.")
             if(r.report=="Installed file")throw AlreadyCurrent()
             if(bulk && code<=installed.code())throw Manual("Review separately · version code is not newer")
-            if(bulk && (r.result.severity==Severity.HIGH || r.result.prediction=="Compatibility uncertain"))
+            if(bulk && (r.result.severity==Severity.HIGH || !r.bundle && r.result.prediction=="Compatibility uncertain"))
                 throw Manual("Review separately · "+(r.result.findings.maxByOrNull{it.severity}?.text?:r.result.prediction))
             if(o!=null)store.record(r)
             r
         }
     }
 
-    fun start(items:List<AppUpdate>,batch:Boolean){
+    private suspend fun prepare(original:AppUpdate,force:Boolean):Review {
+        val offer=original.reviewOffer
+        suspend fun fresh():AppUpdate {
+            Policies.gate(original)
+            results[original]="Refreshing "+original.source.name
+            if(offer==null)return refresh(original)?.takeIf{it.packageName==original.packageName &&
+                it.source==original.source && it.versionCode==original.versionCode && it.version==original.version}
+                ?.copy(id=original.id) ?: throw Manual("Listing changed. Check this source again.")
+            val updated=runInterruptible(Dispatchers.IO){store.refresh(offer.pkg)}
+            val match=updated.items.firstOrNull {it.sourceKey==offer.sourceKey && it.actionable &&
+                !store.skipped(it) && Policies.rank(it)!=Int.MAX_VALUE}
+                ?:throw ImportError(updated.problems.firstOrNull()?:"Release unavailable. Check the source.")
+            if(match.revision!=offer.revision && (match.code<=offer.code || match.cert!=offer.cert))
+                throw Manual("Replacement changed. Select the new file in Details.")
+            return original.copy(versionCode=match.code,reviewOffer=match)
+        }
+        val current=if(force)fresh() else original
+        return try{acquire(current)}catch(e:Exception){
+            currentCoroutineContext().ensureActive()
+            if(force || e is CancellationException || e is Manual || e is AlreadyCurrent ||
+                e is PrivateSSH.Busy || e is PrivateSSH.Unavailable || e is ImportError)throw e
+            if(e !is java.io.IOException && e !is IllegalArgumentException && e !is com.jcraft.jsch.JSchException)throw e
+            acquire(fresh())
+        }
+    }
+
+    private val running=mutableStateMapOf<AppUpdate,Job>()
+    private fun cancel(u:AppUpdate){
+        running[u]?.cancel()
+        if(u.reviewOffer==null)cancelStandard(u.id)
+    }
+
+    fun start(items:List<AppUpdate>,batch:Boolean,again:Boolean=false){
         if(task!=null || items.isEmpty())return
         bulk=batch
         results.clear()
         count=0
         retry=emptyList()
-        val jobs=items.distinctBy{it.packageName}
+        val jobs=items.distinctBy{it.packageName}.sortedBy{it.packageName==store.app.packageName}
         jobs.forEach{results[it]="Queued"}
         task=scope.launch(start=CoroutineStart.LAZY){
             try {
-                val via=prefs.getString("installer2","Always ask")?.takeIf{it in installerOptions.drop(1)}
-                    ?:CompletableDeferred<String>().also{choose=it}.await()
+                val routes=jobs.associateWith{Policies.book.installerFor(it.packageName)
+                    ?:prefs.getString("installer2","Always ask").orEmpty()}
+                val fallback=if(routes.values.any{it !in installerOptions.drop(1)})
+                    CompletableDeferred<String>().also{choose=it}.await() else ""
                 choose=null
-                val ready=mutableListOf<Pair<AppUpdate,Review>>()
+                val ready=mutableMapOf<AppUpdate,Review>()
                 status="Preparing ${jobs.size} update(s)"
-                for(u in jobs){
-                    current=u
-                    results[u]="Connecting"
-                    try{
-                        val r=acquire(u)
-                        if(!bulk && r.result.severity!=Severity.INFO){
-                            warning=r.result.findings.joinToString("\n"){it.text}
-                            CompletableDeferred<Unit>().also{approval=it}.await()
-                            warning=null
+                val limit=kotlinx.coroutines.sync.Semaphore(3)
+                val before=prefs.getBoolean("refreshBefore",false)
+                supervisorScope {
+                    for(u in jobs){
+                        val work=launch(start=CoroutineStart.LAZY){
+                            try{
+                                limit.withPermit {
+                                    results[u]="Connecting"
+                                    val r=prepare(u,before || again && u.reviewOffer?.recoverable!=true)
+                                    if(!bulk && r.result.severity!=Severity.INFO){
+                                        warning=r.result.findings.joinToString("\n"){it.text}
+                                        CompletableDeferred<Unit>().also{approval=it}.await()
+                                        warning=null
+                                    }
+                                    ensureActive()
+                                    results[u]="Verified"
+                                    ready[u]=r
+                                }
+                            }catch(e:CancellationException){
+                                results[u]="Cancelled"
+                                retry=retry+u
+                                throw e
+                            }catch(_:AlreadyCurrent){results[u]="Already current"}
+                            catch(e:Manual){results[u]=e.reason}
+                            catch(e:Exception){results[u]=transferError(e);retry=retry+u}
+                            finally{running.remove(u);count++}
                         }
-                        results[u]="Verified"
-                        ready.add(u to r)
-                    }catch(e:CancellationException){throw e}
-                    catch(_:AlreadyCurrent){results[u]="Already current"}
-                    catch(e:Manual){results[u]=e.reason}
-                    catch(e:Exception){
-                        results[u]=transferError(e)
-                        retry=retry+u
+                        running[u]=work
+                        work.start()
                     }
-                    count++
                 }
-                current=null
-                val chunks=ready.chunked(if(via=="App Manager")24 else 1)
-                for(chunk in chunks)handoff(chunk,via)
+                val groups=jobs.filter{it in ready}.groupBy{u->
+                    val via=routes[u].takeIf{it in installerOptions.drop(1)}?:fallback
+                    Triple(u.packageName==store.app.packageName,via,ready.getValue(u).bundle)
+                }
+                for((key,members) in groups.entries.sortedBy{it.key.first}){
+                    val (_,via,split)=key
+                    for(chunk in members.chunked(if(via=="App Manager" && !split)24 else 1)){
+                        handoff(chunk.map{it to ready.getValue(it)},via)
+                    }
+                }
                 val ok=results.values.count{it=="Installed"}
                 val currentCount=results.values.count{it=="Already current"}
                 status="$ok installed"+(if(currentCount>0)" · $currentCount current" else "")+
@@ -159,7 +211,7 @@ class UpdateQueue(
                 status=if(pending)"Check the installer for results" else "Cancelled"
                 results.filterValues{it!="Installed"}.keys.forEach{results[it]=if(pending)"Not confirmed" else "Stopped"}
             }catch(e:Exception){status=transferError(e)}
-            finally{task=null;current=null;choose=null;request=null;waiting=null;warning=null;approval=null}
+            finally{task=null;running.clear();choose=null;request=null;waiting=null;warning=null;approval=null}
         }.also{it.start()}
     }
 
@@ -170,6 +222,7 @@ class UpdateQueue(
             try{
                 val intent=runInterruptible(Dispatchers.IO){
                     Policies.gate(u)
+                    if(Policies.book.behaviourFor(u.packageName)=="Monitor" || bulk && !Policies.batchEligible(u))throw ImportError("Update policy changed.")
                     store.installer(r,via,u.takeIf{it.reviewOffer==null})
                 }
                 intents[u]=intent
@@ -180,7 +233,7 @@ class UpdateQueue(
             }
         }
         if(intents.isEmpty())return
-        for(u in intents.keys.toList())if(!Policies.permits(u)){
+        for(u in intents.keys.toList())if(!Policies.permits(u) || Policies.book.behaviourFor(u.packageName)=="Monitor" || bulk && !Policies.batchEligible(u)){
             intents.remove(u)
             results[u]="Source disabled before handoff"
         }
@@ -224,7 +277,7 @@ class UpdateQueue(
         fun stop(){
             if(waiting!=null)return
             task?.cancel()
-            current?.takeIf{it.reviewOffer==null}?.let{cancelStandard(it.id)}
+            running.keys.toList().forEach(::cancel)
         }
         AlertDialog(onDismissRequest={if(!busy)results.clear()},
             title={Text(if(choose!=null)"Choose installer" else status)},
@@ -238,8 +291,11 @@ class UpdateQueue(
                             Text("$count of ${results.size} processed")
                         }
                         warning?.let{Text(it,color=MaterialTheme.colorScheme.error)}
-                        results.entries.sortedBy{if(it.key==current)0 else 1}.forEach{(u,msg)->
-                            Text(u.name+" · "+msg,style=MaterialTheme.typography.bodyMedium)
+                        results.entries.sortedBy{if(it.key in running)0 else 1}.forEach{(u,msg)->
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                                Text(u.name+" · "+msg,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+                                if(u in running && bulk)TextButton(onClick={cancel(u)}){Text("Cancel")}
+                            }
                         }
                     }
                 }
@@ -251,7 +307,7 @@ class UpdateQueue(
             dismissButton={
                 if(busy && waiting==null)TextButton(onClick=::stop){Text("Cancel")}
                 if(waiting!=null)TextButton(onClick={task?.cancel()}){Text("Stop waiting")}
-                if(!busy && retry.isNotEmpty())TextButton(onClick={start(retry,bulk)}){Text("Retry incomplete")}
+                if(!busy && retry.isNotEmpty())TextButton(onClick={start(retry,bulk,true)}){Text("Retry incomplete")}
             })
     }
 }

@@ -115,6 +115,8 @@ import kotlinx.coroutines.*
             } else {
                 if(edit=="group") {
                     OutlinedTextField(title,{title=it},label={Text("Group name")},singleLine=true)
+                    Choices(listOf(inherited)+behaviours,rule.behaviour,"Updates"){rule=rule.copy(behaviour=it)}
+                    Choices(listOf(inherited)+installerOptions,rule.installer,"Installer"){rule=rule.copy(installer=it)}
                     var controls by remember {mutableStateOf(false)}
                     TextButton(onClick={controls=!controls}){Text(if(controls)"Done ordering" else "Group sources")}
                     if(controls){

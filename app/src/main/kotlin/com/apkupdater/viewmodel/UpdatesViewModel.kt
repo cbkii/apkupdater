@@ -42,6 +42,8 @@ import com.apkupdater.util.installedFromMap
 import com.apkupdater.util.launchWithMutex
 import com.apkupdater.util.recordInstall
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.lastOrNull
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -699,15 +701,36 @@ class UpdatesViewModel(
             standard={ u,progress->
                 downloader.beginDownloads(u.id)
                 try {
-                    val url=resolveLink(u) as? Link.Url
-                        ?:throw com.apkupdater.tracked.ImportError("Split release. Use the individual update action.")
-                    kotlinx.coroutines.runInterruptible {
-                        val raw=downloader.downloadFile(url.link,u.id,progress)
-                        val folder=java.io.File(context.cacheDir,"reviewed").apply{mkdirs()}
-                        val file=java.io.File.createTempFile("standard-",".apk",folder)
-                        try{raw.copyTo(file,overwrite=true)}catch(t:Throwable){file.delete();throw t}
+                    val link=resolveLink(u)
+                    val folder=java.io.File(context.cacheDir,"reviewed").apply{mkdirs()}
+                    val parts=when(link){
+                        is Link.Play->downloadPlayFiles(u.id,link,progress).map{it.second}
+                        is Link.Splits->kotlinx.coroutines.runInterruptible{downloadParts(u.id,link,progress)}
+                        is Link.Url->listOf(kotlinx.coroutines.runInterruptible{downloader.downloadFile(link.link,u.id,progress)})
+                        is Link.Xapk->listOf(kotlinx.coroutines.runInterruptible{downloader.downloadFile(link.link,u.id,progress)})
+                        else->emptyList()
                     }
+                    check(parts.isNotEmpty())
+                    val file=java.io.File.createTempFile("standard-",if(parts.size>1 || link is Link.Xapk)".apks" else ".apk",folder)
+                    try{
+                        if(parts.size==1)parts.first().copyTo(file,overwrite=true)
+                        else java.util.zip.ZipOutputStream(file.outputStream().buffered()).use { zip->
+                            zip.setLevel(0)
+                            parts.forEachIndexed{i,part->
+                                zip.putNextEntry(java.util.zip.ZipEntry("part-$i.apk"))
+                                part.inputStream().use{it.copyTo(zip)}
+                                zip.closeEntry()
+                            }
+                        }
+                        file
+                    }catch(t:Throwable){file.delete();throw t}
+                    finally{parts.forEach{it.delete()}}
                 }finally{downloader.endDownloads(u.id)}
+            },refresh={ u->
+                withContext(Dispatchers.IO){
+                    updatesRepository.updates(only=u.source,target=u.packageName).lastOrNull()
+                        ?.firstOrNull{it.packageName==u.packageName && Policies.permits(it)}
+                }
             },cancelStandard={downloader.cancel(it)},confirmed={ u->
                 prefs.recordInstall(u)
                 val updated=state.updateAndGet { current->
@@ -720,13 +743,15 @@ class UpdatesViewModel(
     }
 
     private fun queueable(u:AppUpdate)=u.reviewOffer!=null ||
+        (u.link is Link.Splits || u.link is Link.Play || u.link is Link.Xapk) &&
+        (Policies.book.installerFor(u.packageName) ?: context.getSharedPreferences("tracked",0).getString("installer2",""))=="App Manager" ||
         u.link is Link.Url && u.link.link.isNotBlank() &&
         (u.source!=com.apkupdater.data.ui.ApkMirrorSource || isApkMirrorDirect(u) && !isApkMirrorPaused(u))
 
     override fun install(update:AppUpdate, uriHandler:androidx.compose.ui.platform.UriHandler,
         notificationPermission:androidx.activity.compose.ManagedActivityResultLauncher<String, Boolean>?) {
-        if(!Policies.permits(update) || queue.busy)return
-        if(update.reviewOffer!=null || queue.configured && !update.watched && queueable(update)){
+        if(!Policies.permits(update) || Policies.book.behaviourFor(update.packageName)=="Monitor" || queue.busy)return
+        if(update.reviewOffer!=null || (queue.configured || Policies.book.installerFor(update.packageName)!=null) && android.os.Build.VERSION.SDK_INT>=28 && !update.watched && queueable(update)){
             queue.start(listOf(update),false)
         }else super.install(update,uriHandler,notificationPermission)
     }
@@ -756,7 +781,7 @@ class UpdatesViewModel(
 		// Only the first carries the launcher: Android allows one permission request at a
 		// time and answers the rest with an immediate cancel, filling the log with warnings.
 		if(queue.busy)return
-        val (direct,other)=if(queue.configured || updates.any{it.reviewOffer!=null})
+        val (direct,other)=if(queue.configured || updates.any{it.reviewOffer!=null || Policies.book.installerFor(it.packageName)!=null})
             updates.partition { it.reviewOffer!=null || android.os.Build.VERSION.SDK_INT>=28 && queueable(it) } else emptyList<AppUpdate>() to updates
         queue.start(direct,true)
         other.forEachIndexed { index, update ->

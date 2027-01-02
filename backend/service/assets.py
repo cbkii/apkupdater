@@ -31,7 +31,13 @@ def check(obj):
     )
 
 
-def release(obj, responses):
+def can_roll(source, spec, rule):
+    """Allow a unique filename revision only for an unpinned installed edition."""
+    return bool(source == "Mod asset" and not spec["tag"] and rule.get("signer")
+                and not rule["only"] and not rule["prefer"])
+
+
+def release(obj, responses, rolling=False):
     page = check(obj)
     repo, tag, name = (obj[k] for k in ("repo", "tag", "file"))
     endpoint = (
@@ -64,7 +70,9 @@ def release(obj, responses):
     if data["draft"] or not actual or tag and actual != tag:
         raise ValueError("release")
     check(dict(obj, tag=actual))
-    (a,) = [a for a in data["assets"] if a["state"] == "uploaded" and a["name"] == name]
+    a = resolve(data["assets"],name,rolling and not tag)
+    name=a["name"]
+    check(dict(obj,file=name))
     sha = (a.get("digest") or "").removeprefix("sha256:")
     if sha and not re.fullmatch("[0-9a-f]{64}", sha) or not 0 < a["size"] <= 629145600:
         raise ValueError("asset metadata")
@@ -81,3 +89,19 @@ def release(obj, responses):
         edition=repo,
         stamp=a["updated_at"],
     )
+
+
+def family(name):
+    # Ignore changing dotted versions and explicit build counters only. Preserve
+    # every edition, architecture, feature and channel token.
+    return re.sub(r"(?i)(?<![a-z0-9])(?:v?\d+(?:\.\d+){1,4}|build[-_]?\d+)(?![a-z0-9])", "#",name)
+
+
+def resolve(rows, expected, rolling):
+    files = [r for r in rows if r["state"]=="uploaded"]
+    direct = [r for r in files if r["name"]==expected]
+    if len(direct)==1: return direct[0]
+    if rolling and "#" in family(expected):
+        matches = [r for r in files if family(r["name"])==family(expected)]
+        if len(matches)==1:return matches[0]
+    raise ValueError("Exact or unique versioned asset unavailable")

@@ -1,5 +1,7 @@
 import sys, json, hashlib, subprocess as sp, re, time, os, urllib.parse as url
 from pathlib import Path
+from targets import asset
+from common import CONFIG
 
 
 def release(pkg, projects):
@@ -56,7 +58,7 @@ def release(pkg, projects):
         )
     )
     assert not d["draft"] and not d["prerelease"]
-    (a,) = [a for a in d["assets"] if a["state"] == "uploaded" and re.fullmatch(pattern, a["name"])]
+    a = asset([a for a in d["assets"] if a["state"] == "uploaded" and re.fullmatch(pattern, a["name"])],CONFIG)
     sha = (a["digest"] or "").removeprefix("sha256:")
     assert (not sha or re.fullmatch("[a-f0-9]{64}", sha)) and 100000 < a["size"] < 629145600
     tag = d["tag_name"]

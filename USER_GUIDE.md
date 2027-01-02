@@ -1,6 +1,6 @@
-# APKUpdater · Preview 9
+# APKUpdater · Preview 10
 
-Install the signed **APKUpdater-Tracked-preview9.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
+Install the signed **APKUpdater-Tracked-preview10.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
 
 ## Everyday use
 
@@ -14,11 +14,29 @@ Install the signed **APKUpdater-Tracked-preview9.apk** over your previous previe
 6. Open **Updates → Update**. APKUpdater retrieves and verifies the selected APK and opens your chosen installer. For an advisory, read the warning and choose **Open installer** if you want to proceed. For comparison or an alternative edition use **Review**.
 7. **Update All** shows a count of eligible applications. App Manager receives verified single APKs together in a queue. Confirm each installation as required. The Android installer receives one at a time. **Retry incomplete** retries failed or unconfirmed entries. Check the installed version first if you left the installer running in the background.
 
+## Choose how each app updates
+
+Use **Apps → Update sources** on a single app or **Select → Sources** for several. Set the default in **Settings → Sources → Source priority** and use the policy editor for group rules. An individual setting takes precedence over group defaults. Choose **Inherit** to remove that override.
+
+| Choice | During checks | During Update All |
+| --- | --- | --- |
+| Ignore (eye icon) | Skip this app | Skip |
+| Monitor | Look for releases without fetching APKs | Skip |
+| Manual | Allow individual updates | Skip |
+| Update All | Check normally | Include eligible updates |
+| Pre-download | Also allow optional server preparation | Include eligible updates |
+
+Pre-download needs a recent sync and the optional Debian job. The job prepares eligible direct developer, F-Droid and GitHub assets. Telegram and browser downloads stay on demand. Setup and target selection are in the [server guide](backend/README.md). A server profile guides selection. The phone still verifies the actual file.
+
+Choose a different installer per app when needed. Update All prepares up to three files in parallel, groups compatible single APKs by installer and hands off APKUpdater itself last. A failed file does not cancel other downloads. Cancel a running transfer from its row. After handoff, use the installer to cancel. Check the results before retrying if Android closed the updater. An advisory that needs a decision remains available individually.
+
+**Apps → Filters → Update health** highlights repeated failures, inactive sources, stale descriptions, mirror or match problems and alternatives. Try **Details → Refresh** for one app. A publisher challenge needs your interaction. Use the original source and associate the file with that listing. A Telegram limit applies to manual retries too. Wait for the allowance to return.
+
 ## Settings
 
 - **Sources → Source priority** sets the global order and provider switches. Turning on a globally disabled provider from an app requires confirmation and can enable it for other tracked apps whose policies allow it. Cancelling leaves it off. An exclusive edition needs confirmation before it is cleared.
 - **Sources → Custom Server** controls the optional private repository. **Pairing and GitHub assets** contains the connection check, subscriptions and **Server display name**. Clear it and save to restore **Custom Server**. Renaming preserves pairing, source order, policies and subscriptions. See the [Debian guide](backend/README.md) for initial setup. The client requires a pinned Tailscale server.
-- **Update Checks → Custom Server checks** controls participation in the existing schedule. No extra polling service is installed.
+- **Update Checks → Custom Server checks** controls participation in the existing schedule. The phone starts no extra polling service. **Refresh before download** is off by default. Turn it on to refresh selected listings before transfer. A failed or stale transfer can trigger a targeted recovery check even when the switch is off. A changed file may require a fresh selection.
 - **Installation → Verified APK installer** sets the default for eligible APKs.
 - **Backup and tools → Source policies** manages named groups, individual overrides, bulk editing, private import/export and undo. Select groups and review conflicts before applying. Merge preserves unrelated entries. Replace removes omitted rules. HMA templates provide membership only. Uninstalled entries remain dormant.
 

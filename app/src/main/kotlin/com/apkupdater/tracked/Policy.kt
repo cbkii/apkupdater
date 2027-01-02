@@ -10,15 +10,22 @@ val legacyFeeds=listOf("Telegram","RockMods","Other Telegram","Project","Mod ass
 val feeds get()=Channels.expand(legacyFeeds)
 val providers get()=feeds+stores
 val modes=listOf("inherit","standard","modified","developer","selected","no-play","paused")
+val behaviours=listOf("Monitor","Manual","Update All","Pre-download")
+val inherited="Inherit"
 data class Rule(
     val mode:String="inherit",val allow:Set<String> = emptySet(),val deny:Set<String> = emptySet(),
     val order:List<String> = emptyList(), val favourite:String="",val exclusive:String="",
     val ignore:Set<String> = emptySet(),
-    val sourceOverrides:Set<String> = emptySet()
+    val sourceOverrides:Set<String> = emptySet(),
+    val behaviour:String=inherited, val installer:String=inherited
 )
 data class Group(val packages:Set<String> = emptySet(), val rule:Rule=Rule())
 data class Book(val schema:Int=2, val groups:Map<String,Group> = emptyMap(),
-    val apps:Map<String,Rule> = emptyMap(),val order:List<String> = feeds, val disabled:Set<String> = emptySet(),val individual:Boolean=false) {
+    val apps:Map<String,Rule> = emptyMap(),val order:List<String> = feeds, val disabled:Set<String> = emptySet(),val individual:Boolean=false, val behaviour:String="Update All") {
+    fun behaviourFor(pkg:String)=rules(pkg).lastOrNull{it.behaviour!=inherited}?.behaviour ?: behaviour
+    fun installerFor(pkg:String)=rules(pkg).lastOrNull{it.installer!=inherited}?.installer
+    fun withSettings(pkgs:Set<String>,change:(Rule)->Rule):Book =
+        copy(apps=apps+pkgs.associateWith{change(apps[it]?:Rule())})
     fun resolved():Book{
         if(individual || Channels.names.isEmpty())return this
         fun Rule.convert():Rule=copy(
@@ -57,9 +64,10 @@ data class Book(val schema:Int=2, val groups:Map<String,Group> = emptyMap(),
     }
     fun merge(incoming:Book,replaceConflicts:Boolean):Book {
         val (first,last)=if(replaceConflicts) this to incoming else incoming to this
-        return Book(groups=first.groups+last.groups,apps=first.apps+last.apps,order=last.order,disabled=first.disabled+last.disabled)
+        return last.copy(groups=first.groups+last.groups,apps=first.apps+last.apps,order=last.order,disabled=first.disabled+last.disabled)
     }
     fun validate():Book {
+        require(behaviour in behaviours)
         require(schema==2 && groups.size<=200 && apps.size<=5000 && (order+disabled).all(Channels::valid))
         groups.forEach { (k,g) ->
             require(k.isNotBlank() && k.length<=110 && k.none(Char::isISOControl))
@@ -67,6 +75,7 @@ data class Book(val schema:Int=2, val groups:Map<String,Group> = emptyMap(),
         }
         require(apps.keys.all(::validPackage))
         (apps.values+groups.values.map {it.rule}).forEach {r ->
+            require(r.behaviour in behaviours+inherited && r.installer in installerOptions+inherited)
             require(r.mode in modes && (r.allow+r.deny+r.order+r.sourceOverrides).all(Channels::valid))
             require(r.favourite.length<=512 && r.exclusive.length<=512 && r.ignore.all {it.length<=512})
         }
@@ -204,14 +213,16 @@ object Policies {
         val allowed=cards.filter(::batchEligible)
         val pkg=allowed.firstOrNull()?.packageName ?: return null
         require(allowed.all { it.packageName==pkg })
-        val order=book.rules(pkg).asReversed().flatMap {it.order}+book.order
-        allowed.firstOrNull { it.reviewOffer?.let(::rank)==-1 }?.let{return it}
-        for(name in order)allowed.firstOrNull {(it.reviewOffer?.provider ?: it.source.name)==name}?.let {return it}
-        return allowed.firstOrNull {it.installedFrom==it.source.name} ?: allowed.first()
+        val order=Channels.expand(book.rules(pkg).asReversed().flatMap{it.order}+book.order)
+        return allowed.minWithOrNull(compareBy<AppUpdate>{
+            if(it.reviewOffer?.let(::rank)==-1)-1 else order.indexOf(it.reviewOffer?.provider ?: it.source.name)
+                .takeIf{index->index>=0} ?: Int.MAX_VALUE
+        }.thenByDescending{it.reviewOffer?.learned==true || it.installedFrom==it.source.name}
+            .thenByDescending{it.versionCode})
     }
     fun batchEligible(u:AppUpdate):Boolean {
-        if(!permits(u))return false
-        val o=u.reviewOffer?:return true
+        if(!permits(u) || book.behaviourFor(u.packageName) !in listOf("Update All","Pre-download"))return false
+        val o=u.reviewOffer?:return u.versionCode<=0 || u.oldVersionCode<=0 || u.versionCode>u.oldVersionCode
         return o.actionable && (o.code==0L || o.code>u.oldVersionCode) &&
             !o.verification.endsWith(" review") && o.cert!=PUBLIC_TEST &&
             !prefs.getBoolean("pin:"+u.packageName,false)
@@ -224,7 +235,7 @@ object Policies {
             !prefs.getBoolean("skip:${offer.pkg}|${offer.publisher}|${offer.label}|${offer.revision}",false) &&
             offer.revision !in prefs.getStringSet("skips:"+offer.pkg,emptySet()).orEmpty()
     }
-    fun gate(update:AppUpdate){check(permits(update)){"Source no longer allowed"}}
+    fun gate(update:AppUpdate){check(permits(update) && book.behaviourFor(update.packageName)!="Monitor"){"Source no longer allowed"}}
     fun allowQuery(text:String,source:String):Boolean {
         val q=text.trim()
         if(invalid || source !in global())return false

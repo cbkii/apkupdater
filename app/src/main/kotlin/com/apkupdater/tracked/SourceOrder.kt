@@ -137,15 +137,15 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
     val active=remember(allowed,order){val union=allowed.flatten().toSet();order.filter{it in union}}
     val edited=draft!=original || enabledStores!=storesAtOpen
     val groups=remember(original,targets){original.groups.filterValues {g->targets.any {it in g.packages}}}
-    val inherited=remember(groups){
+    val groupDefaults=remember(groups){
         (providers-groups.values.map {g-> Book(apps=mapOf("x" to g.rule)).sources("x").toSet()}
             .fold(providers.toSet()){a,b->a.intersect(b)}).toSet()
     }
     fun reason(s:String):String = when {
         global->""
         s !in enabled->"Off globally"
-        s in inherited && s !in active->"Group default · Off"
-        s in inherited && s in active->"App override · On"
+        s in groupDefaults && s !in active->"Group default · Off"
+        s in groupDefaults && s in active->"App override · On"
         else->""
     }
     fun exclusive(s:String)=targets.any {p->draft.apps[p]?.exclusive?.let{it.isNotEmpty() && it.substringBefore("|")!=s}==true}
@@ -204,6 +204,23 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
                 }
                 HorizontalDivider()
                 Column(Modifier.weight(1f).verticalScroll(scroll),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                    val modes = targets.map{draft.apps[it]?.behaviour ?: inherited}.distinct()
+                    val installers = targets.map{draft.apps[it]?.installer ?: inherited}.distinct()
+                    Choices(if(global) behaviours else listOf(inherited)+behaviours,
+                        if(global)draft.behaviour else modes.singleOrNull()?:"Mixed","Updates"){mode->
+                        draft=if(global)draft.copy(behaviour=mode) else draft.withSettings(targets){it.copy(behaviour=mode)}
+                    }
+                    if(!global)Choices(listOf(inherited)+installerOptions,installers.singleOrNull()?:"Mixed","Installer"){via->
+                        draft=draft.withSettings(targets){it.copy(installer=via)}
+                    }
+                    val policy=pkg?.let{draft.behaviourFor(it)} ?: modes.singleOrNull() ?: draft.behaviour
+                    Text(when(policy){
+                        "Monitor"->"Watch releases without downloading."
+                        "Manual"->"Update individually. Excluded from Update All."
+                        "Pre-download"->"Prepare on the server when caching is enabled. Included in Update All."
+                        "Update All"->"Include compatible releases in Update All."
+                        else->"Use inherited settings."
+                    },style=MaterialTheme.typography.bodySmall)
                     if(!global)TextButton(onClick={pack=true}){Text("Source pack · "+if(pkg==null)"Import" else "Import or export")}
                     PriorityList(active,order,::reason,partial={s->
                         val n=allowed.count {s in it}

@@ -128,6 +128,7 @@ class Tests(unittest.TestCase):
         with patch.dict(p.CONFIG,channels=[channel],apps=data), \
              patch.object(acquisition,"listing",return_value=listing), \
              patch.object(acquisition,"browser",return_value="a"*64) as browser, \
+             patch.object(inspect_apk,"inspect",return_value={"meta":{"pkg":pkg}}), \
              patch.object(channels,"releases",return_value={}) as read_feed, \
              patch.object(p,"proof",return_value=dict(p.put(self.row,"RockMods","RockMods",
                           listing["link"],"5","cached",sha="a"*64,size=2))):
@@ -203,6 +204,100 @@ class Tests(unittest.TestCase):
         for t in (token,new):
             with self.assertRaises(ValueError):
                 p.handle(f"fetch2 {t} {sha}",io.BytesIO())
+
+    def test_device_modes(self):
+        import targets
+        from common import target_id
+        arm=["arm64-v8a"]
+        self.assertIsNone(targets.rank("v7",arm,36))
+        self.assertIsNone(targets.rank("Android 15+ Universal",arm,30))
+        self.assertGreater(targets.rank("arm64-v8a",arm,36),targets.rank("universal",arm,36))
+        self.assertIsNone(targets.rank("app-x86_64.apk",["x86"],33))
+        self.assertEqual(targets.rank("Android 9+ Armv7 + Arm64",arm,36)[1],28)
+        data=dict(schema=2,base="",items={pkg:dict(self.row,behaviour="monitor")},device=dict(sdk=33,abi=arm))
+        token=p.accept(data)["token"]
+        self.assertEqual(target_id(),"33/arm64-v8a")
+        with patch.object(acquisition,"github",return_value=("url","today",dict(sha="a"*64,name="file"))), \
+             patch.object(acquisition,"fetch") as fetch:
+            self.assertEqual(p.catalog(token,pkg)["offers"][0]["stage"],"monitor")
+            fetch.assert_not_called()
+        data["device"]["abi"]=["x86"]
+        data["base"]=token
+        self.assertNotEqual(token,p.accept(data)["token"])
+        with self.assertRaises(ValueError):p.catalog(token)
+        data["device"]["abi"]=[]
+        with self.assertRaises(ValueError):p.accept(data)
+
+    def test_only_unpinned_mod_assets_can_roll(self):
+        rule = dict(self.row, signer="a"*64, prefer="", only="")
+        latest = dict(spec, tag="")
+        self.assertTrue(assets.can_roll("Mod asset", latest, rule))
+        self.assertFalse(assets.can_roll("Direct asset", latest, rule))
+        self.assertFalse(assets.can_roll("Mod asset", spec, rule))
+        for key in ("only", "prefer"):
+            self.assertFalse(assets.can_roll("Mod asset", latest, dict(rule, **{key:"chosen"})))
+        self.assertFalse(assets.can_roll("Mod asset", latest, dict(rule, signer="")))
+
+    def test_rolling_family(self):
+        rows=[dict(name=n,state="uploaded") for n in ("kit-2.5-arm64.apk","kit-2.5-x86.apk")]
+        self.assertEqual(assets.resolve(rows,"kit-2.4-arm64.apk",True),rows[0])
+        with self.assertRaises(ValueError):assets.resolve(rows,"kit-2.4-arm64.apk",False)
+        with self.assertRaises(ValueError):assets.resolve(rows+rows,"kit-2.4-arm64.apk",True)
+
+    def test_preparation(self):
+        import preload, common
+        self.row.update(behaviour="preload",signer="a"*64)
+        self.sync()
+        record=read(p.POLICY)
+        now=p.time.time()
+        self.assertEqual(len(list(preload.choices(record,now,preload.config()))),1)
+        self.assertEqual(list(preload.choices(record,now+90000,preload.config())),[])
+        raw=b"fake-verified"
+        sha=hashlib.sha256(raw).hexdigest()
+        def get(o,folder,limits):
+            (folder/(sha+".apk")).write_bytes(raw)
+            return sha
+        o=dict(url="https://example.org/test",sha=sha,stamp="1",size=len(raw),edition="sample",page="link")
+        with patch.object(assets,"release",return_value=o),patch.object(acquisition,"fetch",side_effect=get), \
+             patch.object(metadata,"read",return_value=dict(pkg=pkg,code=4,cert=self.row["signer"])):
+            self.assertIn("Prepared",preload.run())
+            self.assertIn("Recently",preload.run())
+            self.assertFalse(preload.claim(dict(o,stamp="2")))
+            self.assertEqual(preload.claim(o),sha)
+        with common.lease(shared=True):
+            with common.lease(shared=True):
+                with self.assertRaises(BlockingIOError):
+                    with common.lease():pass
+
+    def test_claim_without_published_hash_is_reusable(self):
+        import preload
+        payload = b"package without published digest"
+        sha = hashlib.sha256(payload).hexdigest()
+        o = dict(url="https://example.org/rolling", stamp="3", size=len(payload), sha="")
+        prepared = root / "prepared"
+        prepared.mkdir(mode=0o700, exist_ok=True)
+        (prepared / (sha+".apk")).write_bytes(payload)
+        save(preload.STATE, dict(files={preload.identity(o):dict(sha=sha, size=len(payload), at=p.time.time())}))
+        with patch.object(acquisition.sp, "run") as download:
+            self.assertEqual(acquisition.fetch(o), sha)
+            self.assertEqual(acquisition.fetch(o), sha)
+            download.assert_not_called()
+            self.assertNotEqual(acquisition.receipt(o,CACHE), acquisition.receipt(dict(o,stamp="4"),CACHE))
+
+    def test_mirror_scores(self):
+        import routes, browser
+        u="https://uploadrar.com/public1"
+        v="https://upfilesgo.com/public2"
+        for _ in range(3):routes.record(u,"tg","cdn.uploadrar.com","verified")
+        self.assertEqual(routes.stats()[".com"]["n"],1)
+        self.assertEqual(routes.mirrors([v,u]),[u,v])
+        routes.record(u,"tg","uploadrar.com","challenge")
+        self.assertEqual(routes.mirrors([u,v]),[v])
+        self.assertTrue(browser.countdown("Download starts in 01:28"))
+        self.assertEqual(browser.obstacle("Disable your ad blocker"),"ad-block prompt")
+        self.assertEqual(browser.obstacle("Please complete the CAPTCHA"),"owner verification")
+        routes.record("abc","rock:3","uploadrar.com","verified")
+        self.assertEqual(routes.slots(0)[0],3)
 
     def test_roll(self):
         url = "https://api.github.com/repos/example/releases/releases/tags/all"

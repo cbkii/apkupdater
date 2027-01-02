@@ -1,0 +1,17 @@
+[Unit]
+Description=Prepare one approved APKUpdater update
+ConditionPathExists=%h/.local/share/apkupdater/enabled
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/apkupdater-service prefetch
+SuccessExitStatus=73
+Nice=15
+IOSchedulingClass=idle
+CPUWeight=10
+CPUQuota=100%
+MemoryMax=900M
+TimeoutStartSec=7min
+NoNewPrivileges=yes
+PrivateTmp=yes
+UMask=0077

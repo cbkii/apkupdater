@@ -46,10 +46,11 @@ data class Review(
     val offer:Offer,val file:File,val sha:String,val report:String,val result:Assessment,
     val bundle:Boolean=false,val parts:Set<String> = emptySet(),
     val added:List<String> = emptyList(),val removed:List<String> = emptyList(),
-    val version:String="",val cert:String="",val schemes:String="",val components:String=""
+    val version:String="",val cert:String="",val schemes:String="",val components:String="",val splitCode:Long=0L
 )
 val Offer.standalone get()=local && publisher=="Local file"
 fun Tracked.canSend(o:Offer):Boolean{
+    if(!o.standalone && Policies.book.behaviourFor(o.pkg)=="Monitor")return false
     if(!o.standalone)return enabled && !skipped(o) && !pinned(o.pkg) && Policies.rank(o)!=Int.MAX_VALUE
     if(Policies.invalid || pinned(o.pkg) || skipped(o))return false
     // A manually opened local file never enters automated tracking or an update queue.
@@ -104,10 +105,17 @@ fun Tracked.confirmPending(pkg:String):Boolean {
 fun Tracked.review(o:Offer,progress:(Long)->Unit):Review {
     val folder=File(app.cacheDir,"reviewed").apply { mkdirs() }
     folder.listFiles()?.filter { System.currentTimeMillis()-it.lastModified()>86_400_000 }?.forEach { it.delete() }
+    check(canSend(o))
+    val cached=File(folder,"verified-"+o.revision+".apk").takeIf{Tracked.hex64.matches(o.revision)}
+    if(cached!=null && cached.isFile && cached.length()==o.bytes && fileHash(cached)==o.revision){
+        return verify(o,cached,o.revision)
+    }
     val file=File.createTempFile("candidate-",".apk",folder)
     try {
         val hash=fetch(o,file,progress)
-        return verify(o,file,hash)
+        val checked=verify(o,file,hash)
+        if(cached!=null && checked.result.blocking==null && file.renameTo(cached))return checked.copy(file=cached)
+        return checked
     } catch(t:Throwable){
         file.delete()
         throw t
@@ -220,7 +228,7 @@ private fun Tracked.bundleReview(o:Offer,file:File,hash:String,current:PackageIn
     require(count>=2 && bases>=1)
     val assessment=assess(current!=null && signer!=current.signer(),false,signer==PUBLIC_TEST,0,
         current!=null && code<current.code(),current?.code()==code,false,listOf("Select compatible splits in App Manager."))
-    return Review(o,file,hash,"$count verified parts · code $code",assessment,true,hashes,cert=signer.orEmpty())
+    return Review(o,file,hash,"$count verified parts · code $code",assessment,true,hashes,cert=signer.orEmpty(),splitCode=code)
 }
 
 class ImportError(val explanation:String):Exception()

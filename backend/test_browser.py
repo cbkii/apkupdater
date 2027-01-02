@@ -52,6 +52,23 @@ def main():
             and time.monotonic() - start > 1
         )
         print("Delayed free control accepted. VIP and Play excluded.")
+        p.set_content("""<a class="disabled" href="#">Free download universal</a>
+            <script>setTimeout(() => {
+                const a = document.querySelector('a');
+                a.classList.remove("disabled");
+                a.addEventListener("click", e => {e.preventDefault(); a.innerText="Activated"});
+            }, 1300)</script>""")
+        anchor = p.locator("a")
+        assert anchor.is_enabled() and b.pending_control(anchor)
+        el, err = b.variant(p, {}, 0, time.monotonic()+10)
+        assert not err and el.get_attribute("href") == "#"
+        el.click()
+        assert el.inner_text() == "Activated"
+        p.set_content('<a href="/download/test" style="pointer-events:none">Download</a>')
+        assert b.pending_control(p.locator("a"))
+        p.set_content('<a href="/download/test" aria-disabled="true">Download</a>')
+        assert b.pending_control(p.locator("a"))
+        print("Pending link re-read and inactive controls excluded.")
         p.set_content("<input type=password><button>Download universal</button>")
         assert b.variant(p, {}, 0, time.monotonic() + 9)[1] == "variant challenge"
         print("Challenge halted.")

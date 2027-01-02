@@ -30,9 +30,9 @@ def save(path, obj):
 
 
 @contextlib.contextmanager
-def lease():
+def lease(shared=False):
     with open(R / "lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(lock, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
         need((R / "enabled").is_file(), "service disabled")
         yield
 
@@ -57,4 +57,18 @@ def locate(sha):
     return f
 
 
-CONFIG = read(R / "config.json") or {"apps": {}}
+import targets
+BASE = read(R / "config.json") or {"apps": {}}
+TARGETS = read(R/"targets.json")
+CONFIG = targets.apply(dict(BASE), TARGETS)
+def activate(device):
+    current = dict(BASE)
+    if device and not TARGETS.get("active"):
+        current.update(targets.profile("android",device["sdk"],device["abi"]))
+    CONFIG.pop("sdk",None)
+    CONFIG.pop("abi",None)
+    CONFIG.update({k:v for k,v in targets.apply(current, TARGETS).items() if k in ("sdk","abi")})
+
+activate(read(R/"feedback.json").get("device"))
+def target_id():
+    return str(CONFIG.get("sdk",35)) + "/" + ",".join(CONFIG.get("abi",[]))

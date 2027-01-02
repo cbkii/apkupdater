@@ -5,14 +5,33 @@ from common import *
 import assets, rock, projects
 
 
-def fetch(o):
-    h = o["sha"]
+def receipt(o, directory):
     key = hashlib.sha256(json.dumps([o["stamp"], o["url"], o["size"]]).encode()).hexdigest()
-    memo = CACHE / (key + ".receipt")
+    return directory / (key + ".receipt")
+
+
+def fetch(o, folder=None, limits=None):
+    directory = folder or CACHE
+    memo = receipt(o, directory)
+    if folder is None:
+        import preload
+        try:
+            hit=preload.claim(o)
+        except (OSError,ValueError):
+            hit=""
+        if hit:
+            save(memo, dict(sha=hit))
+            return hit
+    h = o["sha"]
+    key = memo.stem
     known = h or read(memo).get("sha")
-    if known and (CACHE / (known + ".apk")).exists():
-        return locate(known).stem
-    p = CACHE / ((h or key) + ".part")
+    if known and (directory / (known + ".apk")).exists():
+        candidate=directory/(known+".apk")
+        if not candidate.is_symlink() and re.fullmatch("[a-f0-9]{64}",known) and sha256(candidate)==known:
+            return known
+        need(not candidate.is_symlink(),"invalid cache entry")
+        candidate.rename(candidate.with_suffix(f".{time.time_ns()}.invalid"))
+    p = directory / ((h or key) + ".part")
     cmd = [
         "curl",
         "-q",
@@ -24,17 +43,18 @@ def fetch(o):
         "5",
         "-fsSL",
         "--max-filesize",
-        str(o["size"]),
+        str(min(o["size"],limits[0]) if limits else o["size"]),
         "--connect-timeout",
         "7",
         "--max-time",
-        "42",
+        "240" if limits else "42",
         "-o",
         str(p),
     ]
+    if limits: cmd += ["--limit-rate",str(limits[1])+"K"]
     if h:
         cmd += ["-C", "-"]
-    r = sp.run(cmd + [o["url"]], stderr=sp.DEVNULL, timeout=45)
+    r = sp.run(cmd + [o["url"]], stderr=sp.DEVNULL, timeout=245 if limits else 45)
     if r.returncode in (33, 36, 22) and p.exists():
         os.replace(p, p.with_suffix(".interrupted"))
     need(r.returncode == 0, "interrupted transfer")
@@ -42,7 +62,7 @@ def fetch(o):
     if dg != (h or dg) or (p.stat().st_size != o["size"] and o["edition"] != "F-Droid"):
         p.rename(p.with_suffix(".invalid"))
         raise ValueError("digest or size mismatch")
-    os.replace(p, CACHE / (dg + ".apk"))
+    os.replace(p, directory / (dg + ".apk"))
     save(memo, dict(sha=dg))
     return dg
 
@@ -75,11 +95,9 @@ def listing(p):
     return dict(
         rock.parse(p, link, data),
         slug=slug,
-        sdk=CONFIG.get("sdk", 0),
+        sdk=CONFIG.get("sdk", 35), abis=CONFIG.get("abi", []), customVariant="variant" in p,
         variant=p.get("variant", "Normal Version|Universal"),
-        abiPattern=p.get(
-            "abiPattern", "arm64|universal" if "arm64-v8a" in CONFIG.get("abi", []) else "universal"
-        ),
+        abiPattern=p.get("abiPattern", ""),
     )
 
 
@@ -99,6 +117,12 @@ def browser(item, index, elapsed=0):
         capture_output=True,
         timeout=limit + 5,
     )
+    for line in result.stdout.splitlines():
+        parts = line.split()
+        if len(parts)==2 and parts[0]=="routes" and parts[1].isdigit():
+            item["routeCount"] = int(parts[1])
+        if parts[:1] in (["visit"],["stage"]) and len(parts)>=2 and not item.get("routeHost") and "rockmods.net" not in parts[1]:
+            item["routeHost"] = parts[1]
     if result.returncode:
         if result.returncode == -14:
             return "Browser time limit reached"

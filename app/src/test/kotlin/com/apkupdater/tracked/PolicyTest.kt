@@ -72,6 +72,54 @@ class PolicyTest {
         val p=Preset("test",f,"query")
         assertEquals(p,PolicyCodec.gson.fromJson(PolicyCodec.gson.toJson(p),Preset::class.java))
     }
+    @Test fun upgradeAndBulkBehavioursRetainSourceRules(){
+        val old=PolicyCodec.read("""{"schema":2,"groups":{},"apps":{"com.test.free":{"deny":["Play"]}}}""")
+        assertEquals("Update All",old.behaviourFor(q))
+        val book=old.copy(groups=mapOf("team" to Group(setOf(p,q),Rule(behaviour="Monitor"))))
+        val edited=book.withSettings(setOf(q)){it.copy(behaviour="Pre-download",installer="App Manager")}
+        assertEquals("Monitor",edited.behaviourFor(p))
+        assertEquals("Pre-download",edited.behaviourFor(q))
+        assertEquals("App Manager",edited.installerFor(q))
+        assertFalse("Play" in edited.sources(q))
+        assertEquals(edited,PolicyCodec.read(PolicyCodec.gson.toJson(edited)))
+        Policies.inventory(setOf(p,q))
+        Policies.track(setOf(p,q),true)
+        Policies.save(edited)
+        val u=mock(AppUpdate::class.java)
+        doReturn(p).`when`(u).packageName
+        doReturn(GitHubSource).`when`(u).source
+        assertFalse(Policies.batchEligible(u))
+        assertThrows(IllegalStateException::class.java){Policies.gate(u)}
+        doReturn(q).`when`(u).packageName
+        assertTrue(Policies.batchEligible(u))
+        Policies.change(q,Rule(behaviour="Manual"))
+        assertFalse(Policies.batchEligible(u))
+        Policies.gate(u)
+    }
+
+    @Test fun mixedSourceBatchRespectsOrderingAndWarnings(){
+        Policies.inventory(setOf(p))
+        Policies.track(setOf(p),true)
+        val release=Offer(p,"Project","Example","https://example.org/","a".repeat(64),88,"",
+            code=8,cert="f".repeat(64),verification="signature verified")
+        fun card(src:Source,offer:Offer?=null)=mock(AppUpdate::class.java).also{
+            doReturn(p).`when`(it).packageName
+            doReturn(src).`when`(it).source
+            doReturn(offer).`when`(it).reviewOffer
+            doReturn(7L).`when`(it).oldVersionCode
+            doReturn(8L).`when`(it).versionCode
+        }
+        val standard=card(GitHubSource)
+        val server=card(CustomServerSource,release)
+        Policies.save(Book(order=listOf("Project","GitHub")))
+        assertSame(server,Policies.batchChoice(listOf(standard,server)))
+        assertSame(standard,Policies.batchChoice(listOf(standard,card(CustomServerSource,release.copy(cert=PUBLIC_TEST)))))
+        Policies.save(Book(order=listOf("GitHub","Project")))
+        assertSame(standard,Policies.batchChoice(listOf(server,standard)))
+        val tags=health(listOf(release,release.copy(failures=3,stage="mirror",issue="retry")),0){false}
+        assertTrue(tags.containsAll(setOf("Check mirrors","Repeated failures","Alternative available")))
+    }
+
     @Before fun setup(){Policies.load(prefs)}
     private val b=Book(groups=mapOf("Team" to Group(setOf(p),Rule("no-play",deny=setOf("Play")))))
     @Test fun explicitAppChoiceOverridesOnlyItsGroupDefault(){

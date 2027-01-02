@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import *
 
-VERSION = "3.1.5"
+VERSION = "3.1.6"
 
 
 def ready():
@@ -61,7 +61,29 @@ def main(args):
         print("Configuration:", R / "config.json")
         return
     ready()
-    if args == ["serve"]:
+    if args[:1] == ["target"]:
+        with lease():
+            data = read(R/"targets.json") or {"profiles":{}}
+            if len(args)>=5 and args[1]=="set":
+                data["profiles"][args[2]]=targets.profile(args[2],int(args[3]),args[4:])
+                data["active"]=args[2]
+            elif len(args)==3 and args[1]=="use":
+                need(args[2] in data["profiles"],"unknown target")
+                data["active"]=args[2]
+            elif args==["target","reset"]:
+                data.pop("active",None)
+            else:
+                need(len(args)==1,"target set NAME SDK ABI... | use NAME | reset")
+            effective=targets.apply(dict(BASE),data)
+            if len(args)>1: save(R/"targets.json",data)
+            print(json.dumps(dict(data,sdk=effective.get("sdk",35),abi=effective.get("abi",[]))))
+    elif args==["prefetch"]:
+        import preload
+        print(preload.run())
+    elif args==["mirrors"]:
+        import routes
+        print(json.dumps(routes.stats(),sort_keys=True))
+    elif args == ["serve"]:
         signal.alarm(330)
         import resource
 
@@ -74,7 +96,7 @@ def main(args):
         print(
             json.dumps(
                 dict(
-                    version=VERSION,
+                    version=VERSION, target=target_id(),
                     protocol=2,
                     enabled=(R / "enabled").exists(),
                     profiles=len(CONFIG["apps"]),
