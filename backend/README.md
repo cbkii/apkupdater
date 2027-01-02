@@ -1,4 +1,4 @@
-# APKUpdater service 3.0.1
+# APKUpdater service 3.1.5
 
 The Debian companion is optional. A restricted SSH command starts a process for each request. There is no daemon, new listener, cron job, inbound HTTP, password exchange or shared Telegram login. One service account serves one policy owner. The package contains no profiles, signing material, downloads or channel IDs. The architecture-independent package targets Debian 13 with Python 3.11 or later and native Android build tools.
 
@@ -7,7 +7,7 @@ The Debian companion is optional. A restricted SSH command starts a process for 
 Check the release hashes first. On the Debian host run
 
 ```sh
-sudo apt install ./apkupdater-service_3.0.1_all.deb
+sudo apt install ./apkupdater-service_3.1.5_all.deb
 apkupdater-service init
 apkupdater-service doctor
 ```
@@ -39,9 +39,9 @@ The optional baseline and upstream fields of an app are SHA-256 digests of autho
 ## Pair over Tailscale
 
 1. Use an already configured SSH server on port 22. Check the public RSA host key locally. APKUpdater expects a line containing the SSH username, the host's 100.64.0.0/10 IPv4 address and the second field from `/etc/ssh/ssh_host_rsa_key.pub`, separated by spaces. Verify the host identity independently.
-2. Enable Q8B in Settings → Sources. Open Pairing and GitHub assets and enter that line. Android generates its own app key. Copy only its public part.
+2. Enable Custom Server in Settings → Sources. Open Pairing and GitHub assets and enter that line. Android generates its own app key. Copy only its public part.
 3. Run `apkupdater-service pair` on the server and paste the single public key line. Review the restricted entry it prints. Only the server owner should authorise that entry, ideally further restricted by the client's Tailscale address. Never give the app an unrestricted shell. The tool does not edit SSH trust.
-4. Run `apkupdater-service enable`, then Test connection on Android. Home → Q8B runs the first check. A pairing from Preview 2 can retain its existing forced command via an administrator-owned adapter executing `/usr/bin/apkupdater-service serve`. Stop any older writer before switching. Preserve its private data and migrate feedback.json, history.json, index.json and verified cache files under an exclusive lock. Do not merge different users.
+4. Run `apkupdater-service enable`, then Test connection on Android. Home → Custom Server runs the first check. A pairing from Preview 2 can retain its existing forced command via an administrator-owned adapter executing `/usr/bin/apkupdater-service serve`. Stop any older writer before switching. Preserve its private data and migrate feedback.json, history.json, index.json and verified cache files under an exclusive lock. Do not merge different users.
 
 ## Optional acquisition adapters
 
@@ -55,8 +55,24 @@ A single service budget covers scans and attachments including manual checks. Li
 
 ## Operation and recovery
 
-Protocol 2 supports profiles2, sync2, catalog2 and fetch2 only. Android sends opted-in package records with source decisions, version codes, public signer fingerprints and review history. A stale write is refused. Downloads require a permitted current token, a catalogue entry less than four hours old and matching bytes. One writer runs at a time. Status 73 means busy and 75 means rejected or unavailable. Manual checks share the same jobs and cooldowns. Stopping a check does not necessarily stop a server request already in progress. Interrupted jobs retain retry markers. The cache is private and persists across upgrades.
+Protocol 2 supports profiles2, sync2, catalog2 and fetch2 only. Android sends opted-in package records with source decisions, version codes, public signer fingerprints and review history. A stale write is refused. Downloads require a permitted current token, matching bytes and a current file grant. After four hours the service can renew an exact digest only from a recorded, still-permitted release. Changed bytes are quarantined and never streamed. The phone can refresh the affected application and retry the same file. One writer runs at a time. Status 73 means busy and 75 means rejected or unavailable. Manual checks share the same jobs and cooldowns. Stopping a check does not necessarily stop a server request already in progress. Interrupted jobs retain retry markers. The cache is private and persists across upgrades.
 
 Run `apkupdater-service doctor` to inspect configuration, status and cooldown. Run `apkupdater-service disable` before maintenance. If busy, let the active check finish. Preserve the previous package and private state locally. Upgrade using apt install with the new file, run doctor and enable. Roll back with `sudo apt install --allow-downgrades ./previous.deb` only with a compatible protocol and state. Restore a private snapshot if needed and reconcile changed policies before enabling. Remove with `sudo apt remove apkupdater-service` after disabling it and revoking the app-only entry. Removal leaves user data intact.
 
 To build from this directory run `python3 -IB test_service.py` and `./package.sh`. Builds use a fixed file list. Do not add account data to the source tree.
+
+### Custom Server in Preview 9
+
+The display name lives on each Android device. A rename leaves protocol 2, approved keys, server identity and package rules unchanged. The Debian companion server runs on demand through the existing SSH gate. The architecture in the example describes **the target phone**, independent of server CPU.
+
+The optional channel directory uses numeric IDs for policy, with cached titles and usernames for display. The server returns post references and compact APK findings where available. A policy sync revalidates cached file permissions and preserves the original expiry. Old clients can continue sending source families. New clients use individual channel keys. Use separate private directories for independent accounts. Never distribute a live configuration, feed cache or Telegram account.
+
+### Free mirrors and optional web fallback
+
+Android source packs resolve against the phone's existing directory. The server receives the resulting scoped rules through protocol 2. A portable pack has no authority to enrol a channel or edit server configuration.
+
+For an already configured Telegram channel that backs up the RockMods website, the optional channel field `"fallbackFor": "RockMods"` schedules it after the web result. A usable web file, an excluded web mapping or a deferred web attempt suppresses that lookup. An eligible app without a web mapping can use the channel. The shared Telegram budget and owner restrictions still apply. Omit the field for independent channels.
+
+Product edition names are independent from download tiers. The adapter checks link labels before returning free mirror coordinates. Mirror-only rows from older adapters need a refreshed post with the new checks. The next permitted scan reprocesses a regular page under the current rules. No extra Telegram request is made. Eligible free mirrors are tried sequentially. A single advertised digest must match before a release is offered. Keep the bundled adapter and service together. Google Play references are package metadata only. Paid links and links to the store cannot serve as download targets.
+
+Browser checks wait for visible, enabled public controls and respect countdowns within the transfer deadline. Ambiguous variants, login prompts and challenges require owner review. No challenge solver, authentication or account transfer is used. Run `python3 -IB backend/test_browser.py` from the repository with the existing Playwright environment for a network-offline Chromium fixture.

@@ -1,24 +1,25 @@
-# APKUpdater · Preview 4
+# APKUpdater · Preview 9
 
-Install the signed **APKUpdater-Tracked-preview4.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
+Install the signed **APKUpdater-Tracked-preview9.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
 
 ## Everyday use
 
-**Apps** opens with the complete installed list. Tap **Ignored** to track an app or **Tracked** to stop its checks. Ignoring keeps its source preferences. New installs start ignored. The first upgrade carries over saved private subscriptions and profiles, explicit app rules, watched or linked repositories and previous APKUpdater install records. Earlier explicit ignores take precedence. Simply having appeared in an old update check does not establish an opt-in. Review the Tracked filter after upgrading.
+**Apps** opens with the complete installed list. A tinted row with an open eye is tracked. Tap the crossed-out eye to start tracking or the open eye to ignore. Ignoring keeps its source preferences. New installs start ignored. The first upgrade carries over saved private subscriptions and profiles, explicit app rules, watched or linked repositories and previous APKUpdater install records. Earlier explicit ignores take precedence. Simply having appeared in an old update check does not establish an opt-in. Review the Tracked filter after upgrading.
 
-1. Type part of an app name or package. Choose **Tracked** or **Ignored**. Open **Filters** to combine System or User with Disabled, Store, source and policy. Store refers to installation via Play or Amazon. Source refers to permitted providers, including configured preferences on ignored apps. **All** clears the filters. **Reset** also clears search and selection. Sorting is separate.
+1. Type part of an app name or package. Open **Filters**. Choose any values within one category and combine categories to narrow results. For example, select **Tracked**, then **App type → Disabled**. Installation origin, enabled sources and sources with cached offers are distinct. Unknown means evidence is missing. **Group by** builds collapsible sections with counts. Select a section or use **Saved filters** to name and reopen a view. **All** clears filters. **Reset** also clears search and selection.
 2. Tap **Select**, then individual apps or **Select all**. This covers all current matches, including off-screen results. Changing search or filters clears the selection. **Track**, **Ignore** and **Sources** act on selected matches only. Bulk source changes do not start tracking.
 3. Tap the sliders or shield beside an app for **Update sources**. Drag a handle or use arrows. Every source keeps its place even when switched off. The first enabled source has the highest priority among compatible matches. Switches update the draft immediately. **Reset** discards pending edits, **Use defaults** restores inherited source choices and **Save** applies the draft. Existing match decisions are separate.
 4. Open **Details** for editions, single-app **Refresh**, pause, GitHub assets and matching. A missing profile or subscription requires setup. Enabling a provider cannot create a publisher mapping.
-5. Open **Home → Q8B** or use the large check button for all enabled sources. Stop cancels the phone request. A server transfer in progress may finish. Open **Updates → Review** for comparison evidence and alternatives. Review-required files never join Update all.
-6. Choose **Download & verify** to inspect package, version, signer and permissions. **Discard file** removes the temporary copy. **Open installer for review** hands off only after another check.
+5. Check **Home → Custom Server**, or use the large check button for all enabled sources. Stop cancels the phone request. A running server transfer can still finish.
+6. Open **Updates → Update**. APKUpdater retrieves and verifies the selected APK and opens your chosen installer. For an advisory, read the warning and choose **Open installer** if you want to proceed. For comparison or an alternative edition use **Review**.
+7. **Update All** shows a count of eligible applications. App Manager receives verified single APKs together in a queue. Confirm each installation as required. The Android installer receives one at a time. **Retry incomplete** retries failed or unconfirmed entries. Check the installed version first if you left the installer running in the background.
 
 ## Settings
 
 - **Sources → Source priority** sets the global order and provider switches. Turning on a globally disabled provider from an app requires confirmation and can enable it for other tracked apps whose policies allow it. Cancelling leaves it off. An exclusive edition needs confirmation before it is cleared.
-- **Sources → Q8B** controls the optional private repository. **Pairing and GitHub assets** contains the connection check and subscriptions. See the [Debian guide](backend/README.md) for initial setup. The client requires a pinned Tailscale server.
-- **Update Checks → Q8B checks** controls participation in the existing schedule. No extra polling service is installed.
-- **Installation → Verified APK installer** sets the default for reviewed files.
+- **Sources → Custom Server** controls the optional private repository. **Pairing and GitHub assets** contains the connection check, subscriptions and **Server display name**. Clear it and save to restore **Custom Server**. Renaming preserves pairing, source order, policies and subscriptions. See the [Debian guide](backend/README.md) for initial setup. The client requires a pinned Tailscale server.
+- **Update Checks → Custom Server checks** controls participation in the existing schedule. No extra polling service is installed.
+- **Installation → Verified APK installer** sets the default for eligible APKs.
 - **Backup and tools → Source policies** manages named groups, individual overrides, bulk editing, private import/export and undo. Select groups and review conflicts before applying. Merge preserves unrelated entries. Replace removes omitted rules. HMA templates provide membership only. Uninstalled entries remain dormant.
 
 ## Restrictions and recovery
@@ -31,6 +32,16 @@ Saved decisions are enforced locally. A paired enabled client coalesces edits an
 
 **Export** writes private schema 2 policy JSON containing groups, priority, per-app rules and match decisions. Keep it private. The main settings backup covers tracking choices and store switches separately. Pairing and credentials stay on your device.
 
+### Portable source packs
+
+In Apps, select one app or several, open **Update sources → Source pack** and choose **Preview a pack**. Use a version 1 source pack here. Full policy backups and HMA templates still belong in the existing policy editor.
+
+1. Bind numbered channel slots to existing channels. Check the numeric ID when titles match. An empty priority slot has no effect. A slot marked **exclude** must be bound.
+2. Inspect changes per app. The pack reorders the listed providers within their existing positions and adds any exclusions. Other providers retain their positions. Apps with preferred or exclusive editions are skipped. Keep custom forks out of the selection if they have no saved pin.
+3. **Use in draft** stages changes. **Reset** discards them. **Save** commits locally through the normal policy flow. The policy editor's **Undo** restores the preceding saved policy.
+
+For export, select a single app and use **Export pack**. The default shares priority only. The checkbox also exports app and group restrictions as exclusions. Account access, channel identities, installed apps, global switches, personal mappings, release history and specific subscriptions stay local. A pack cannot enable a provider or start tracking. A future format, unknown field, invalid binding or duplicate provider fails validation.
+
 ## Sources and matching
 
 Under **Pairing and GitHub assets**, paste a GitHub release page to browse APKs or paste an exact asset URL. Select the intended installed app. **Track asset** saves the mapping. Use **Correct match** to replace a mistaken assignment.
@@ -40,26 +51,42 @@ Under **Pairing and GitHub assets**, paste a GitHub release page to browse APKs 
 - The release browser requests public metadata directly. A paired check delegates acquisition and inspection to the server. Unpaired GitHub checks use the phone and compare GitHub digests or, when missing, asset ID, timestamp and size. Replacements without a digest or changed metadata can be missed.
 - No file is executed during inspection. A changed file at the same Android version code may be a rebuild. Different DEX hashes alone cannot establish the runtime effect.
 
-Use **Confirm / prefer**, **Only this edition**, **Prefer publisher**, **Only this provider** or **Ignore this match** in Details. **Skip** refers to a revision. **Reset match decisions** clears matching and skip choices. Provider exclusions and explicit priority remain editable in Policies. Correction never changes the package embedded in an APK. An incompatible file still requires a different build.
+Open a release menu to prefer or restrict an edition or source, skip a revision or ignore a match. Use **History → Reset match decisions** to clear preferences and skips. Explicit source switches and ordering remain editable separately.
+
+Each configured broadcast has a stable identity, even if the public handle changes. Settings use cached titles and handles where available. **Post** opens the release in Telegram when the server can confirm the reference. A private post requires access through your own Telegram account. A publisher or original post may be unavailable when forward details were hidden. Historical mirror downloads without an exact match retain their source link only.
 
 The private repository must support protocol 2. Initial pairing requires a dedicated app public key approved by the server operator and the verified server pairing code. Keep strict host verification enabled. A private check sends effective private provider choices for managed packages, their installed codes and public signer digests, explicit tracked GitHub links, match decisions and limited install receipts. Raw templates and the full installed application list stay on the device. Local changes are applied immediately and synced on the next check. If a revision conflicts, inspect local choices before choosing **Replace server rules with local choices**. Separate local policy files are needed to recover full group definitions.
 
+## Updates and exceptions
+
+The queue chooses one eligible release per installed app. A preferred edition and explicit source order take priority. Skipped releases, watch-only apps, disabled sources, known signer conflicts, public test keys and same-code or older server releases stay outside automatic selection. Use an individual action to review a warning. Android verifies the actual signature and version at installation. APKUpdater never removes the existing app to make a downgrade or signer change work.
+
+A mixed batch continues when an individual download fails. Use **Cancel** during preparation. After handoff, cancel in the installer. **Stop waiting** stops tracking that handoff and cannot withdraw a file already delivered to another app. APKUpdater compares installed bytes before reporting success. Some stores, split packages and archive workflows still use their original installation flow and separate progress.
+
+A cached offer can be retried from the card or **Review → Retry download**. The server checks current source permissions and the exact SHA-256. If the file is missing the app requests a fresh listing for that package. A replacement digest requires a new selection. **Retry check** refreshes a listing without verified bytes. For busy servers wait for the current scan to finish. Check pairing under **Settings → Sources** if the server stays unavailable.
+
+Labels such as Premium and Pro can describe the app. Free mirrors are tried independently. Paid-only links and store redirects are excluded. A login or verification challenge needs your input on the original site.
+
 ## Review, retry and install
 
-**Refresh** checks one application. A queued job needs another check. A mirror may require human verification or have no supported download control. Use **Source** to visit the publisher yourself and **Details → Import APK** for a manually obtained file. Verify the actual origin. Expected digests are enforced when known. An unverified listing alone never establishes compatibility.
+Use **Details → Refresh** for one app. Tick **Select** beside one or more versions. Tap **Compare** beside a selection to see the installed baseline and the choices in columns. Scroll sideways for extra releases. **Differences only** hides equal values. Open **What changed** for permission changes and modification clues. **Source & verification** includes technical evidence.
 
-**Installation → Verified APK installer** remembers **Always ask**, **Android system** or **App Manager**. A reviewed file lets you change that choice for one installation. App Manager must be installed and its installer activity enabled. For supported split archives choose App Manager. The preview checks package, code and signer across APK entries. Complex bundles, expansion data and unverified sets may be held. Confirm the appropriate split set in the installer. Ordinary repository installations retain their existing flow.
+- **Import local APK** uses the file icon in Apps or Android Open with / Share when offered. Start in Downloads. If the provider hides the file, use **Show all files**. This inspects a private copy offline. It checks package identity, installed bytes and known hashes. Delete cached copies from the import list without changing the original.
+- **Associate downloaded APK** is in the release menu. Use it when a download required browser interaction. The package must match the chosen listing and a known digest must match exactly. Without an expected digest the association is unconfirmed.
+- A queued job needs another check. Mirror challenges require owner interaction. A listing alone cannot establish compatibility.
 
-Android makes the final installation decision. A public test key does not establish provenance. An embedded APK needs separate review. A valid rotated signer still needs platform approval. A different signer without a compatible rotation or a lower Android code requires the correct release for your installation. Keep the installed edition and data. Never uninstall just to clear an error.
+**Installation → Verified APK installer** remembers **Always ask**, **Android system** or **App Manager**. A reviewed file lets you change that choice for one installation. App Manager must be installed and its installer activity enabled. For supported split archives choose App Manager. The preview checks package, code and signer across APK entries. Unsupported archives and invalid sets cannot be handed off. Confirm the appropriate split set in the installer. Without an installer preference, standalone downloads keep their original flow.
 
-Cancel to leave the app untouched. A return from the installer is inconclusive until installed bytes are confirmed. Use **Home → Q8B** after a delayed installation. Review pending files again after a failed transfer, stale result or changed policy. Scheduled checks are optional and require both normal scheduling and **Include in scheduled checks**. No automatic installation is added.
+Android makes the final installation decision. A public test key does not establish provenance. An embedded APK needs separate review. A valid rotated signer still needs platform approval. A different signing certificate or lower Android code can prevent an in-place update. **High risk** remains actionable for verified files. Choose your installer and tap **Open installer for review**. A warning never authorises a background installation. Incorrect packages, digest mismatches, invalid files and prohibited sources remain blocked. APKUpdater never removes the existing app to force an update.
+
+Cancel to leave the app untouched. A return from the installer is inconclusive until installed bytes are confirmed. Use **Home → Custom Server** after a delayed installation. Review pending files again after a failed transfer, stale result or changed policy. Scheduled checks are optional and require both normal scheduling and **Include in scheduled checks**. No automatic installation is added.
 
 ## Reading the evidence
 
 A source label describes where a file came from. It does not authenticate the publisher. A public signing key can be reused. Patch-family strings are clues and an exact owner build record is stronger evidence. The server can compare a configured baseline, previous offer and a matched upstream file when those artefacts are available. Equal class lists cannot establish equal behaviour. A missing comparison means unknown. APKUpdater checks installed bytes locally and never needs to upload your installed APK.
 
-If Q8B is busy, let the check finish and refresh. An offline, disabled or expired source cannot authorise installation from stale results. Manual checks cannot override Telegram budgets or waits. Challenges need owner interaction on the original source. Downloads are never opened as programs on the server.
+If Custom Server is busy, let the check finish and refresh. An unavailable or disabled source cannot authorise a new transfer. Manual checks cannot override Telegram budgets or waits. Challenges need owner interaction on the original source. Downloads are never opened as programs on the server.
 
 ## Recovery
 
-Use **Source policies → Undo** or import a previous private export. To pause private checks, disable Q8B in Sources. Keep the pairing intact. Forgetting the server clears the local key and requires new approval. A lower version code generally cannot replace this build in place. Keep the signed preview and use a higher-code corrective build if needed. Reverting the server or guide does not revert APKs or app data.
+Use **Source policies → Undo** or import a previous private export. To pause private checks, disable Custom Server in Sources. Keep the pairing intact. Forgetting the server clears the local key and requires new approval. A lower version code generally cannot replace this build in place. Keep the signed preview and use a higher-code corrective build if needed. Reverting the server or guide does not revert APKs or app data.

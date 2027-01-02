@@ -89,7 +89,7 @@ abstract class InstallViewModel(
      * cards stuck at "Cancel 100%". Fire-and-forget: the dialog appears over the app while the
      * download runs, and the answer is in long before anything needs to be posted.
      */
-    fun install(
+    open fun install(
         update: AppUpdate,
         uriHandler: UriHandler,
         notificationPermission: ManagedActivityResultLauncher<String, Boolean>? = null

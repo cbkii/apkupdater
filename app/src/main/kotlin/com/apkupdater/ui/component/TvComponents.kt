@@ -506,21 +506,25 @@ fun TvInstalledItem(
     selected:Boolean?=null,
     onSelect:()->Unit={}
 ) = TvFocusCard(Modifier) {
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().background(when{
+        selected==true->MaterialTheme.colorScheme.secondaryContainer
+        !app.ignored->MaterialTheme.colorScheme.primary.copy(alpha=.13f)
+        else->androidx.compose.ui.graphics.Color.Transparent
+    }),verticalAlignment=Alignment.CenterVertically) {
         if(selected!=null) androidx.compose.material3.Checkbox(selected,{onSelect()})
         Box(Modifier.weight(1f).clickable {
             if(selected!=null)onSelect() else onOpenInfo(app.packageName)
         }){
-            TvCommonItem(app.packageName,app.name,app.version,
+            TvCommonItem(app.packageName,app.name,app.version+if(app.disabled)" · Disabled" else "",
                 installer=app.installedFrom.ifEmpty {installerLabel(app.installer)})
         }
         if(selected==null){
             com.apkupdater.tracked.SourcesAction(app.packageName,name=app.name)
             if(!app.ignored)FindUpdatesButton(app,onFindUpdates)
-            androidx.compose.material3.TextButton(onClick={onIgnore(app.packageName)},
-                contentPadding=androidx.compose.foundation.layout.PaddingValues(horizontal=6.dp)){
-                Text(if(app.ignored)"Ignored" else "Tracked",
-                    color=if(app.ignored)MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
+            IconButton(onClick={onIgnore(app.packageName)}){
+                Icon(if(app.ignored)Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                    if(app.ignored)"Ignored · Track ${app.name}" else "Tracked · Ignore ${app.name}",
+                    tint=if(app.ignored)MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
             }
         }
     }
@@ -819,6 +823,9 @@ fun TvUpdateItem(
 				}
 				if (app.reviewOffer != null) {
                     com.apkupdater.tracked.SourcesAction(app.packageName, review=true)
+                    if(!app.isInstalled) androidx.compose.material3.Button(onClick={onInstall(app.packageName)}) {
+                        androidx.compose.material3.Text("Update")
+                    }
                 } else {
                 TvDownloadButton(app, onDownload)
                 TvInstallButton(

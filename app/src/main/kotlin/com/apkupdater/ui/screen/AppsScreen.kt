@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Apps
@@ -58,6 +59,7 @@ import androidx.compose.material3.*
 @Composable
 fun AppsScreen(
     viewModel:AppsViewModel=koinViewModel(),
+    nativeUpdates:Set<String> = emptySet(),
     onFindUpdates:(AppInstalled)->Unit={}
 ){
     val state by viewModel.state().collectAsStateWithLifecycle()
@@ -67,29 +69,21 @@ fun AppsScreen(
     val sort by viewModel.sortOrder.collectAsStateWithLifecycle()
     val revision by Policies.epoch.collectAsStateWithLifecycle()
     val inventory=(state as? AppsUiState.Success)?.apps.orEmpty()
-    val sourceInfo=remember(inventory,revision){
-        val matches=if(inventory.isNotEmpty())viewModel.matching() else emptySet()
-        inventory.associate { app ->
-            val pkg=app.packageName
-            val rules=Policies.book.rules(pkg)
-            val allowed=Policies.configured(pkg)
-            val tags=buildSet {
-                if(pkg in Policies.managed || rules.isNotEmpty())add("Restricted") else add("Default")
-                if(allowed.isEmpty() || !Policies.active(pkg) && !Policies.ignored(pkg))add("Paused")
-                if(pkg in Policies.managed && pkg !in matches)add("Unmatched")
-                if(pkg in Policies.book.apps)add("Custom")
-                if(Policies.book.groups.values.any {pkg in it.packages})add("Group")
-                if("Play" !in allowed)add("No Play")
-                addAll(rules.map{it.mode})
-            }
-            pkg to (allowed to tags)
-        }
+    val store=remember{Tracked(context)}
+    val index=remember(inventory,revision,nativeUpdates){
+        val offers=store.cache()?.items.orEmpty().groupBy{it.pkg}
+        inventory.associate{it.packageName to appTags(it,offers[it.packageName].orEmpty(),store,nativeUpdates)}
     }
-    val apps=remember(inventory,query,filter,sort,revision){
-        inventory.map{it.copy(ignored=Policies.ignored(it.packageName))}.filter {
-            val (allowed,tags)=sourceInfo.getValue(it.packageName)
-            filter.matches(it,query,allowed,tags)
-        }.orderedBy(AppsSort.from(sort))
+    val apps=remember(index,query,filter,sort,revision){
+        inventory.filter{
+            (query.isBlank() || it.name.contains(query.trim(),true) || it.packageName.contains(query.trim(),true)) &&
+                filter.accepts(index.getValue(it.packageName))
+        }.map{it.copy(ignored=Policies.ignored(it.packageName))}.orderedBy(AppsSort.from(sort))
+    }
+    var collapsed by remember(filter.group){mutableStateOf(emptySet<String>())}
+    val sections=remember(apps,index,filter.group){
+        apps.groupBy{a->if(filter.group.isEmpty())"" else index.getValue(a.packageName)[filter.group].orEmpty()
+            .map{tagName(it)}.sorted().joinToString(" · ").ifEmpty{"None"}}
     }
     val visible=remember(apps){apps.mapTo(linkedSetOf()){it.packageName}}
     var selecting by remember { mutableStateOf(false) }
@@ -98,10 +92,11 @@ fun AppsScreen(
     var edit by remember { mutableStateOf(emptySet<String>()) }
     var more by remember {mutableStateOf(false)}
     fun clear(){selection=emptySet();selecting=false}
-    fun change(next:AppFilter){selection=emptySet();viewModel.filter.value=next}
-    fun reset(){change(AppFilter());viewModel.query.value="";more=false;clear()}
+    fun change(next:Facets){selection=emptySet();viewModel.filter.value=next}
+    fun reset(){change(Facets());viewModel.query.value="";more=false;clear()}
     fun toggle(pkg:String){selection=if(pkg in selected)selected-pkg else selected+pkg}
     androidx.activity.compose.BackHandler(selecting){clear()}
+    if(more)FacetSheet(index,apps.size,filter,query,{next,q->change(next);viewModel.query.value=q},{more=false})
     if(edit.isNotEmpty()) SourceOrderDialog(edit,if(edit.size==1)apps.firstOrNull{it.packageName in edit}?.name.orEmpty() else "${edit.size} apps",
         onClose={edit=emptySet()})
     Column {
@@ -111,24 +106,13 @@ fun AppsScreen(
                 placeholder={Text("Search apps or packages")},leadingIcon=Icons.Filled.Search,modifier=Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically){
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    AppFilterChip(filter==AppFilter(),"All"){change(AppFilter())}
-                    AppFilterChip(filter.tracked==true,"Tracked"){change(filter.copy(tracked=if(filter.tracked==true)null else true))}
-                    AppFilterChip(filter.tracked==false,"Ignored"){change(filter.copy(tracked=if(filter.tracked==false)null else false))}
+                    AppFilterChip(filter==Facets(),"All"){change(Facets())}
+                    for(t in listOf("Tracked","Ignored","Paused")){
+                        AppFilterChip(t in filter.picks["Tracking"].orEmpty(),t){change(filter.toggle("Tracking",t))}
+                    }
                 }
-                val n=listOf(filter.system!=null,filter.disabled,filter.store,filter.source!="",filter.policy!="").count{it}
-                TextButton(onClick={more=!more}){Text(if(more)"Less" else if(n>0)"Filters · $n" else "Filters")}
-            }
-            if(more){
-                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    AppFilterChip(filter.system==true,"System"){change(filter.copy(system=if(filter.system==true)null else true))}
-                    AppFilterChip(filter.system==false,"User"){change(filter.copy(system=if(filter.system==false)null else false))}
-                    AppFilterChip(filter.disabled,"Disabled"){change(filter.copy(disabled=!filter.disabled))}
-                    AppFilterChip(filter.store,"Store"){change(filter.copy(store=!filter.store))}
-                }
-                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    FilterChoice("Source",providers,filter.source){change(filter.copy(source=it))}
-                    FilterChoice("Policy",listOf("Default","Restricted","Group","Custom","No Play","Paused","Unmatched","standard","developer","modified","selected"),filter.policy){change(filter.copy(policy=it))}
-                }
+                val n=filter.picks.values.sumOf{it.size}+if(filter.group.isBlank())0 else 1
+                TextButton(onClick={more=true}){Text(if(n>0)"Filters · $n" else "Filters")}
             }
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Text("${apps.size} of ${inventory.size}"+if(selecting)" · ${selected.size} selected" else " apps",
@@ -150,25 +134,27 @@ fun AppsScreen(
                 apps.isEmpty() -> TextButton(onClick={reset()},modifier=Modifier.align(Alignment.Center)){Text("No matches · Reset filters")}
                 else -> androidx.compose.runtime.key(filter,query,sort){
                     TvInstalledGrid {
-                        items(apps,key={it.packageName}){app->
+                        sections.forEach{(title,group)->
+                            if(title.isNotEmpty())item(key="header:$title"){
+                                Row(verticalAlignment=Alignment.CenterVertically){
+                                    TextButton(modifier=Modifier.weight(1f),onClick={
+                                        collapsed=if(title in collapsed)collapsed-title else collapsed+title
+                                    }){Text((if(title in collapsed)"+ " else "− ")+title+" (${group.size})",maxLines=2)}
+                                    val ids=group.map{it.packageName}.toSet()
+                                    TextButton(onClick={
+                                        selecting=true
+                                        selection=if(selected.containsAll(ids))selected-ids else selected+ids
+                                    }){Text(if(selected.containsAll(ids))"Deselect" else "Select group")}
+                                }
+                            }
+                            if(title !in collapsed)items(group,key={it.packageName}){app->
                             TvInstalledItem(app,onIgnore={Policies.track(setOf(it),app.ignored)},
                                 onOpenInfo={context.openAppInfo(it)},onFindUpdates=onFindUpdates,
                                 selected=if(selecting)app.packageName in selected else null,onSelect={toggle(app.packageName)})
+                            }
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable private fun FilterChoice(title:String,options:List<String>,selected:String,onChange:(String)->Unit){
-    var open by remember {mutableStateOf(false)}
-    Box {
-        OutlinedButton(onClick={open=true}){Text("$title · "+if(selected.isBlank())"Any" else displayName(selected))}
-        DropdownMenu(expanded=open,onDismissRequest={open=false}){
-            (listOf("")+options).forEach {v->
-                DropdownMenuItem(text={Text(if(v.isBlank())"Any" else displayName(v))},onClick={open=false;onChange(v)})
             }
         }
     }
@@ -200,6 +186,9 @@ fun AppsTopBar(viewModel: AppsViewModel,selecting:Boolean,toggle:()->Unit,reset:
 		}
 	},
 	actions = {
+        var local by remember {mutableStateOf(false)}
+        if(local)SourceSheet(panel=Panel.LOCAL){local=false}
+        IconButton(onClick={local=true}){Icon(Icons.Default.FileOpen,"Import local APK")}
         TextButton(onClick=reset){Text("Reset")}
         TextButton(onClick=toggle){Text(if(selecting)"Done" else "Select")}
         AppsSortAction(viewModel)

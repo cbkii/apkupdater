@@ -124,7 +124,15 @@ import kotlin.coroutines.CoroutineContext
 
 
 @Composable
-fun MainScreen(mainViewModel: MainViewModel = koinViewModel()) {
+fun MainScreen(mainViewModel: MainViewModel = koinViewModel(),incoming:android.net.Uri?=null,consumed:()->Unit={}) {
+    val application=androidx.compose.ui.platform.LocalContext.current.applicationContext
+    androidx.compose.runtime.LaunchedEffect(application){
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+            val service=com.apkupdater.tracked.Tracked(application)
+            if(service.server.isNotEmpty() && service.enabled && com.apkupdater.tracked.Channels.names.isEmpty())
+                runCatching{service.ping()}
+        }
+    }
 	// ViewModels
 	val appsViewModel: AppsViewModel = koinViewModel()
 	val updatesViewModel: UpdatesViewModel = koinViewModel()
@@ -176,6 +184,9 @@ fun MainScreen(mainViewModel: MainViewModel = koinViewModel()) {
 	val apkMirrorSession = koinInject<ApkMirrorWebViewResolver>().session.collectAsStateWithLifecycle().value
 
 	AppTheme(themeConfig) {
+        if(incoming!=null) androidx.compose.runtime.key(incoming){
+            com.apkupdater.tracked.SourceSheet(panel=com.apkupdater.tracked.Panel.LOCAL,incoming=incoming,close=consumed)
+        }
 		Box(modifier = Modifier.fillMaxSize()) {
 			Scaffold(
 				bottomBar = { BottomBar(mainViewModel, navController) },
@@ -616,7 +627,10 @@ fun NavHost(
 	modifier = Modifier.padding(bottom = padding.calculateBottomPadding())
 ) {
 	composable(Screen.Apps.route) {
-		AppsScreen(appsViewModel) { app ->
+		val progress=updatesViewModel.state().collectAsStateWithLifecycle().value
+        val known=(progress as? com.apkupdater.data.ui.UpdatesUiState.Success)?.updates.orEmpty()
+            .filter{it.reviewOffer==null}.map{it.packageName}.toSet()
+        AppsScreen(appsViewModel,known) { app ->
 			// A package name is dotted and has no spaces, which SearchRepository routes
 			// straight to a by-package lookup instead of through search ranking — the exact
 			// question being asked here, "what do the sources have for THIS app".

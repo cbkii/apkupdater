@@ -75,6 +75,7 @@ def listing(p):
     return dict(
         rock.parse(p, link, data),
         slug=slug,
+        sdk=CONFIG.get("sdk", 0),
         variant=p.get("variant", "Normal Version|Universal"),
         abiPattern=p.get(
             "abiPattern", "arm64|universal" if "arm64-v8a" in CONFIG.get("abi", []) else "universal"

@@ -159,6 +159,7 @@ fun UpdatesScreen(
 	// into the Stop ring, and is exactly where the user wants to be during a check.
 	val refreshFocus = remember { FocusRequester() }
 	UpdatesTopBar(viewModel, refreshFocus)
+    viewModel.queue.Panel()
 	ProgressBanner(viewModel.refreshProgress.collectAsStateWithLifecycle().value)
 	WatchedSwitch(viewModel)
 
@@ -892,10 +893,15 @@ fun ColumnScope.UpdatesScreenSuccess(
 		// Same exclusion as installAll: an ApkMirror update cannot be batch-installed unless the
 		// user switched on in-app downloads, so otherwise it must not make the button appear.
 		val pendingUpdates = updates.filter { !it.isInstalled && viewModel.isBatchInstallable(it) }
-		val showFab = pendingUpdates.size > 1 && !pendingUpdates.any { it.isInstalling }
-		val gridPadding = if (showFab) PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 80.dp)
-			else PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-
+		val showFab = pendingUpdates.distinctBy { it.packageName }.size > 1 && !pendingUpdates.any { it.isInstalling }
+        if(showFab) androidx.compose.material3.FilledTonalButton(
+            modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp),
+            onClick={
+                if(isTv) refreshFocus?.let { runCatching{it.requestFocus()} }
+                viewModel.installAll(handler,notificationPermission)
+            }
+        ){Text(stringResource(R.string.install_all)+" (${pendingUpdates.distinctBy{it.packageName}.size})")}
+        val gridPadding=PaddingValues(8.dp)
 		Box(Modifier.weight(1f).fillMaxWidth().pullRefresh(pullState, enabled = pullEnabled)) {
 			// The skipped cards last, so the ones that need doing keep their places at the top.
 			val skippedIds = skipped.mapTo(HashSet()) { it.id }
@@ -946,35 +952,6 @@ fun ColumnScope.UpdatesScreenSuccess(
                         } },
                         skipped = isSkipped
 					)
-			}
-			if (showFab) {
-				Box(Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
-					TooltipBox(
-						positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-						tooltip = { PlainTooltip { Text(stringResource(R.string.install_all)) } },
-						state = rememberTooltipState()
-					) {
-						FloatingActionButton(
-							onClick = {
-								// The button hides itself once an install is running, and a focused node
-								// that leaves the composition drops the D-pad to the bottom bar. The
-								// top-bar button is always there.
-								if (isTv) refreshFocus?.let { runCatching { it.requestFocus() } }
-								viewModel.installAll(handler, notificationPermission)
-							},
-							containerColor = MaterialTheme.colorScheme.primaryContainer,
-							contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-						) {
-							// ic_install (a phone taking an arrow), not ic_update_all. Those two
-							// drawables were the SAME glyph — an arrow into a tray, Material's
-							// download mark — written as two different paths, so "Update all"
-							// wore the icon the Download button on every card already wears.
-							// Reported on 4PDA by kuwahara, who read the button as a second
-							// Download and could not find the update-all action at all.
-							Icon(painterResource(R.drawable.ic_install), contentDescription = stringResource(R.string.install_all))
-						}
-					}
-				}
 			}
 			if (pullEnabled) PullRefreshIndicator(
 				false, pullState,

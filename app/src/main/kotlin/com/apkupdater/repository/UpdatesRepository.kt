@@ -2,7 +2,7 @@ package com.apkupdater.repository
 
 import com.apkupdater.tracked.Policies
 import com.apkupdater.tracked.updatesFor
-import com.apkupdater.data.ui.Q8BSource
+import com.apkupdater.data.ui.CustomServerSource
 
 import android.util.Log
 import com.apkupdater.data.ui.ApkMirrorSource
@@ -53,7 +53,7 @@ class UpdatesRepository(
     /** Every source, in the order a check has always started them. */
     private val allSources = listOf(
         ApkMirrorSource, GitHubSource, FdroidSource, IzzySource, AptoideSource,
-        ApkPureSource, GitLabSource, PlaySource, RuStoreSource, AppGallerySource, Q8BSource
+        ApkPureSource, GitLabSource, PlaySource, RuStoreSource, AppGallerySource, CustomServerSource
     )
 
     private fun isEnabled(source: Source) = when (source) {
@@ -67,7 +67,7 @@ class UpdatesRepository(
         PlaySource -> prefs.usePlay.get()
         RuStoreSource -> prefs.useRuStore.get()
         AppGallerySource -> prefs.useAppGallery.get()
-        Q8BSource -> appsRepository.releases.enabled
+        CustomServerSource -> appsRepository.releases.enabled
         else -> false
     }
 
@@ -125,9 +125,9 @@ class UpdatesRepository(
                 if (include(RuStoreSource)) { sourceNames.add("RuStore"); sourceObjs.add(RuStoreSource); sourceFlows.add(ruStoreRepository.updates(eligible(RuStoreSource))) }
                 if (include(AppGallerySource)) { sourceNames.add("AppGallery"); sourceObjs.add(AppGallerySource); sourceFlows.add(appGalleryRepository.updates(eligible(AppGallerySource))) }
 
-                if (include(Q8BSource) && (!scheduled || appsRepository.releases.scheduled)) {
-                    sourceNames.add(Q8BSource.name)
-                    sourceObjs.add(Q8BSource)
+                if (include(CustomServerSource) && (!scheduled || appsRepository.releases.scheduled)) {
+                    sourceNames.add(CustomServerSource.name)
+                    sourceObjs.add(CustomServerSource)
                     sourceFlows.add(flow {
                         val cards = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
                             appsRepository.releases.updatesFor(filtered)
@@ -144,7 +144,7 @@ class UpdatesRepository(
                     onSourceComplete?.invoke(0, totalSources, remaining.toList())
                     val wrappedSources = sourceFlows.mapIndexed { index, source ->
                         flow {
-                            val result = withTimeoutOrNull(if(sourceObjs[index]==Q8BSource) 345_000L else SOURCE_TIMEOUT_MS) {
+                            val result = withTimeoutOrNull(if(sourceObjs[index]==CustomServerSource) 345_000L else SOURCE_TIMEOUT_MS) {
                                 val items = mutableListOf<AppUpdate>()
                                 source.collect { items.addAll(it) }
                                 items

@@ -4,9 +4,11 @@ import com.apkupdater.R
 
 
 data class Source(
-    val name: String,
+    @com.google.gson.annotations.SerializedName("name") val id: String,
     val resourceId: Int
-)
+){
+    val name:String get()=if(id=="Custom Server")com.apkupdater.tracked.Policies.serverName else id
+}
 
 val ApkMirrorSource = Source("ApkMirror", R.drawable.ic_apkmirror)
 val GitHubSource = Source("GitHub", R.drawable.ic_github)
@@ -14,7 +16,7 @@ val FdroidSource = Source("F-Droid (Main)", R.drawable.ic_fdroid)
 val IzzySource = Source("F-Droid (Izzy)", R.drawable.ic_izzy)
 val AptoideSource = Source("Aptoide", R.drawable.ic_aptoide)
 val ApkPureSource = Source("ApkPure", R.drawable.ic_apkpure)
-val Q8BSource = Source("Q8B", R.drawable.ic_q8b)
+val CustomServerSource = Source("Custom Server", R.drawable.ic_custom_server)
 val GitLabSource = Source("GitLab", R.drawable.ic_gitlab)
 val PlaySource = Source("Play", R.drawable.ic_play)
 val RuStoreSource = Source("RuStore", R.drawable.ic_rustore)

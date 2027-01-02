@@ -7,7 +7,7 @@ trap 'rm -rf -- "$dest"' EXIT
 install -d "$dest/DEBIAN" "$dest/usr/bin" "$dest/usr/lib/apkupdater" "$dest/usr/share/doc/apkupdater-service"
 cat > "$dest/DEBIAN/control" <<'CONTROL'
 Package: apkupdater-service
-Version: 3.0.1
+Version: 3.1.5
 Architecture: all
 Maintainer: APKUpdater contributors <noreply@github.com>
 Section: utils
@@ -18,10 +18,10 @@ Suggests: python3-telethon
 Description: On-demand APKUpdater companion for private release sources
  Uses an existing restricted SSH command. Does not change sshd or trust settings.
 CONTROL
-for name in main common acquisition protocol inspect_apk assets projects metadata fingerprint rock browser channels broadcast; do
+for name in main common acquisition protocol inspect_apk assets projects metadata fingerprint rock browser free_links channels broadcast; do
  install -m644 "service/$name.py" "$dest/usr/lib/apkupdater"
 done
 install -m644 README.md example.json "$dest/usr/share/doc/apkupdater-service/"
 printf '%s\n' '#!/bin/sh' 'export PATH=/usr/bin:/bin' 'exec /usr/bin/python3 -IB /usr/lib/apkupdater/main.py "$@"' >"$dest/usr/bin/apkupdater-service"
 chmod 755 "$dest" "$dest/usr/bin/apkupdater-service"
-dpkg-deb --root-owner-group --build "$dest" apkupdater-service_3.0.1_all.deb
+dpkg-deb --root-owner-group --build "$dest" apkupdater-service_3.1.5_all.deb

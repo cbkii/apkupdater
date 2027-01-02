@@ -1,10 +1,12 @@
 # APKUpdater [![](https://github.com/rumboalla/apkupdater/workflows/Android%20Build/badge.svg)](https://github.com/rumboalla/apkupdater/actions?query=workflow%3A%22Android+Build%22)
 
-## Native preview 4
+## Native preview 9
+
+**Updates → Update** downloads and verifies the selected APK before opening the chosen installer. **Update All** groups eligible single APKs into an App Manager queue or opens the Android installer sequentially. Review is optional. High-risk findings stay visible for individual decisions. A failed transfer can be retried without repeating successful updates.
 
 Start in **Apps**. All installed packages are visible, and tracking is opt-in. Select matching apps in bulk or open one app’s source list to reorder and toggle providers. The optional private repository shares the same local eligibility checks as the rest of the app.
 
-The optional Q8B source uses the existing Home tiles, Apps, Updates and Settings. It supports owner-approved release feeds, rolling GitHub APK assets, local source restrictions, review of same-version replacements and a private Debian companion. Ordinary sources work without pairing. The preview uses a separate package from upstream APKUpdater and upgrades the earlier paired previews in place.
+The optional Custom Server source uses the existing Home tiles, Apps, Updates and Settings. It supports owner-approved release feeds, rolling GitHub APK assets, local source restrictions, review of same-version replacements and a Debian companion server. Set the tile name from **Settings → Sources → Pairing and GitHub assets**. Each approved Telegram channel has its own priority and switch. Select releases in Details to compare against the installed app. Open the file icon in Apps to review an APK offline. Ordinary sources work without pairing. The preview uses a separate package from upstream APKUpdater and upgrades the earlier paired previews in place.
 
 Follow the [Android user guide](USER_GUIDE.md) and [Debian setup guide](backend/README.md). The feature workflow tests both components from the same commit. CI APKs are unsigned. Use a signed maintainer draft to upgrade an existing preview.
 

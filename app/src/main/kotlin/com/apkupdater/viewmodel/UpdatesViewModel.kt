@@ -694,7 +694,44 @@ class UpdatesViewModel(
 		}
 	}
 
-	fun installAll(
+    val queue by lazy {
+        com.apkupdater.tracked.UpdateQueue(com.apkupdater.tracked.Tracked(context),viewModelScope,
+            standard={ u,progress->
+                downloader.beginDownloads(u.id)
+                try {
+                    val url=resolveLink(u) as? Link.Url
+                        ?:throw com.apkupdater.tracked.ImportError("Split release. Use the individual update action.")
+                    kotlinx.coroutines.runInterruptible {
+                        val raw=downloader.downloadFile(url.link,u.id,progress)
+                        val folder=java.io.File(context.cacheDir,"reviewed").apply{mkdirs()}
+                        val file=java.io.File.createTempFile("standard-",".apk",folder)
+                        try{raw.copyTo(file,overwrite=true)}catch(t:Throwable){file.delete();throw t}
+                    }
+                }finally{downloader.endDownloads(u.id)}
+            },cancelStandard={downloader.cancel(it)},confirmed={ u->
+                prefs.recordInstall(u)
+                val updated=state.updateAndGet { current->
+                    current.withUpdates(current.mutableUpdates().map{
+                        if(it.packageName==u.packageName)it.copy(isInstalled=true,isInstalling=false) else it
+                    }.markInstalledFrom(u))
+                }
+                badger.changeUpdatesBadge(updated.updates().badgeCount())
+            })
+    }
+
+    private fun queueable(u:AppUpdate)=u.reviewOffer!=null ||
+        u.link is Link.Url && u.link.link.isNotBlank() &&
+        (u.source!=com.apkupdater.data.ui.ApkMirrorSource || isApkMirrorDirect(u) && !isApkMirrorPaused(u))
+
+    override fun install(update:AppUpdate, uriHandler:androidx.compose.ui.platform.UriHandler,
+        notificationPermission:androidx.activity.compose.ManagedActivityResultLauncher<String, Boolean>?) {
+        if(!Policies.permits(update) || queue.busy)return
+        if(update.reviewOffer!=null || queue.configured && !update.watched && queueable(update)){
+            queue.start(listOf(update),false)
+        }else super.install(update,uriHandler,notificationPermission)
+    }
+
+    fun installAll(
 		uriHandler: androidx.compose.ui.platform.UriHandler,
 		notificationPermission: androidx.activity.compose.ManagedActivityResultLauncher<String, Boolean>? = null
 	) {
@@ -718,14 +755,18 @@ class UpdatesViewModel(
 			.mapNotNull { (_, cards) -> Policies.batchChoice(cards) }
 		// Only the first carries the launcher: Android allows one permission request at a
 		// time and answers the rest with an immediate cancel, filling the log with warnings.
-		updates.forEachIndexed { index, update ->
-			install(update, uriHandler, if (index == 0) notificationPermission else null)
+		if(queue.busy)return
+        val (direct,other)=if(queue.configured || updates.any{it.reviewOffer!=null})
+            updates.partition { it.reviewOffer!=null || android.os.Build.VERSION.SDK_INT>=28 && queueable(it) } else emptyList<AppUpdate>() to updates
+        queue.start(direct,true)
+        other.forEachIndexed { index, update ->
+            super.install(update, uriHandler, if (index == 0) notificationPermission else null)
 		}
 	}
 
 	/** Shared with the screen, which shows "Update all" only when there is something for it. */
 	fun isBatchInstallable(update: AppUpdate) =
-        update.reviewOffer == null && Policies.permits(update) && (
+        Policies.batchEligible(update) && (
 		update.source != com.apkupdater.data.ui.ApkMirrorSource ||
 			// Not an app APKMirror just refused: Update on it opens the browser, and "Update all"
 			// opening a browser tab in the middle of a batch is what this filter exists to prevent.
@@ -903,8 +944,8 @@ class UpdatesViewModel(
 	/** Every source in the user's order: the ones the stored list names, then the rest as before. */
 	private fun orderedSources(order: List<String>): List<Source> {
 		val all = updatesRepository.allSources()
-		val byName = all.associateBy { it.name }
-		val named = order.mapNotNull { byName[it] }.distinct()
+		val byName = all.associateBy { it.id }
+		val named = order.mapNotNull { byName[if(it=="Q8B") "Custom Server" else it] }.distinct()
 		return named + all.filter { it !in named }
 	}
 
@@ -929,17 +970,17 @@ class UpdatesViewModel(
 		val to = from + delta
 		if (from < 0 || to !in enabled.indices) return
 		val other = enabled[to]
-		val names = orderedSources(_sourceOrder.value).map { it.name }.toMutableList()
-		val a = names.indexOf(source.name)
-		val b = names.indexOf(other.name)
-		names[a] = other.name
-		names[b] = source.name
+		val names = orderedSources(_sourceOrder.value).map { it.id }.toMutableList()
+		val a = names.indexOf(source.id)
+		val b = names.indexOf(other.id)
+		names[a] = other.id
+		names[b] = source.id
 		saveSourceOrder(names)
 	}
 
 	/** The "A–Z" button of the order editor: every source by name. */
 	fun sortSourcesByName() =
-		saveSourceOrder(orderedSources(_sourceOrder.value).sortedBy { it.name.lowercase() }.map { it.name })
+		saveSourceOrder(orderedSources(_sourceOrder.value).sortedBy { it.name.lowercase() }.map { it.id })
 
 	/**
 	 * Picks up an order written behind this ViewModel's back — Settings' config import. Called

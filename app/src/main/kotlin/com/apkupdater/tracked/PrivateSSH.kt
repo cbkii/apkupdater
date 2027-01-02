@@ -45,6 +45,7 @@ internal class AppIdentity(private val pub: RSAPublicKey, private val key: Priva
 }
 
 object PrivateSSH {
+    class Unavailable(val status:Int):java.io.IOException()
     class Busy : java.io.IOException("Source check already in progress")
     private const val ALIAS = "tracked-v1"
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -105,7 +106,7 @@ object PrivateSSH {
                     Thread.sleep(20)
                 }
                 if (channel.exitStatus==73) throw Busy()
-                check(channel.exitStatus==0) { "Repository unavailable" }
+                if(channel.exitStatus!=0) throw Unavailable(channel.exitStatus)
                 return result.getOrThrow()
             } finally { channel.disconnect() }
         } finally { session.disconnect() }

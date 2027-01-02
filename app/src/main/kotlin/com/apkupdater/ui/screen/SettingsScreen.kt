@@ -322,11 +322,11 @@ fun SourcesSettings(viewModel: SettingsViewModel) {
         SettingsGroup {
             row("enabled"){
                 val store=viewModel.releases
-                SwitchSetting({store.enabled},{store.enabled=it},"Q8B",R.drawable.ic_q8b)
+                SwitchSetting({store.enabled},{store.enabled=it},com.apkupdater.tracked.Policies.serverName,R.drawable.ic_custom_server)
             }
 
             row("private") {
-                SettingsCategory("Pairing and GitHub assets","Connection, subscriptions and matching",R.drawable.ic_q8b){ visible=true }
+                SettingsCategory("Pairing and GitHub assets","Connection, subscriptions and matching",R.drawable.ic_custom_server){ visible=true }
             }
         }
         if(visible) com.apkupdater.tracked.SourceSheet(panel=com.apkupdater.tracked.Panel.SOURCES){ visible=false }
@@ -482,7 +482,7 @@ fun UpdatesSettings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = 
         SettingsGroup {
 
             row("private") {
-                SettingsCategory("Q8B checks","Include private sources in scheduled checks",R.drawable.ic_appstore){ visible=true }
+                SettingsCategory("${com.apkupdater.tracked.Policies.serverName} checks","Include private sources in scheduled checks",R.drawable.ic_appstore){ visible=true }
             }
         }
         if(visible) com.apkupdater.tracked.SourceSheet(panel=com.apkupdater.tracked.Panel.SCHEDULE){ visible=false }

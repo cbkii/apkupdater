@@ -6,8 +6,9 @@ import com.google.gson.Gson
 import com.google.gson.JsonParser
 
 val stores=listOf("Play","GitHub","GitLab","F-Droid (Main)","F-Droid (Izzy)","ApkPure","ApkMirror","Aptoide","RuStore","AppGallery")
-val feeds=listOf("Telegram","RockMods","Other Telegram","Project","Mod asset","Direct asset")
-val providers=feeds+stores
+val legacyFeeds=listOf("Telegram","RockMods","Other Telegram","Project","Mod asset","Direct asset")
+val feeds get()=Channels.expand(legacyFeeds)
+val providers get()=feeds+stores
 val modes=listOf("inherit","standard","modified","developer","selected","no-play","paused")
 data class Rule(
     val mode:String="inherit",val allow:Set<String> = emptySet(),val deny:Set<String> = emptySet(),
@@ -17,26 +18,37 @@ data class Rule(
 )
 data class Group(val packages:Set<String> = emptySet(), val rule:Rule=Rule())
 data class Book(val schema:Int=2, val groups:Map<String,Group> = emptyMap(),
-    val apps:Map<String,Rule> = emptyMap(),val order:List<String> = feeds, val disabled:Set<String> = emptySet()) {
+    val apps:Map<String,Rule> = emptyMap(),val order:List<String> = feeds, val disabled:Set<String> = emptySet(),val individual:Boolean=false) {
+    fun resolved():Book{
+        if(individual || Channels.names.isEmpty())return this
+        fun Rule.convert():Rule=copy(
+            deny=Channels.expand(deny).toSet(),allow=Channels.expand(allow).toSet(),
+            sourceOverrides=Channels.expand(sourceOverrides).toSet(),order=Channels.expand(order),
+            exclusive=Channels.choice(exclusive),favourite=Channels.choice(favourite),
+            ignore=ignore.map(Channels::choice).toSet())
+        return copy(individual=true,disabled=Channels.expand(disabled).toSet(),order=Channels.expand(order),
+            groups=groups.mapValues{it.value.copy(rule=it.value.rule.convert())},apps=apps.mapValues{it.value.convert()})
+    }
     fun rules(pkg:String)=groups.values.filter {pkg in it.packages}.map {it.rule}+listOfNotNull(apps[pkg])
-    fun priority(pkg:String)=(rules(pkg).asReversed().flatMap {it.order}+order+providers).distinct()
+    fun priority(pkg:String)=((rules(pkg).asReversed().flatMap {Channels.expand(it.order)}+Channels.expand(order)+providers).distinct()).filter{it in providers}
     fun sources(pkg:String,tracked:Boolean=false):List<String> {
         val chain=rules(pkg)
         val priority=priority(pkg)
         return priority.filter { s ->
-            if(s in disabled) return@filter false
+            val family=Channels.names[s]?.family
+            if(s in disabled || family in disabled && family!="RockMods")return@filter false
             // Only an explicit per-app decision overrides an inherited source default.
             val own=apps[pkg]
             if(own!=null && s in own.sourceOverrides && s !in own.deny)
-                return@filter chain.all { it.exclusive.isBlank() || it.exclusive.substringBefore("|")==s }
+                return@filter chain.all { it.exclusive.isBlank() || Channels.choice(it.exclusive).substringBefore("|")==s }
             (!tracked || s in feeds || chain.any {it.mode=="standard" || it.mode=="selected" && s in it.allow}) &&
             chain.all { r ->
-                s !in r.deny && (r.exclusive.isEmpty() || r.exclusive.substringBefore("|")==s) && when(r.mode) {
+                s !in r.deny && (family=="RockMods" || family !in r.deny) && (r.exclusive.isEmpty() || r.exclusive.substringBefore("|") in listOf(s,family)) && when(r.mode) {
                     "inherit" -> true
                     "standard" -> s in stores
                     "modified" -> s in feeds && s!="Project"
                     "developer" -> s in listOf("Project","Direct asset")
-                    "selected" -> s in r.allow
+                    "selected" -> s in r.allow || family!="RockMods" && family in r.allow
                     "no-play" -> s!="Play"
                     else -> false
                 }
@@ -48,14 +60,14 @@ data class Book(val schema:Int=2, val groups:Map<String,Group> = emptyMap(),
         return Book(groups=first.groups+last.groups,apps=first.apps+last.apps,order=last.order,disabled=first.disabled+last.disabled)
     }
     fun validate():Book {
-        require(schema==2 && groups.size<=200 && apps.size<=5000 && (order+disabled).all {it in providers})
+        require(schema==2 && groups.size<=200 && apps.size<=5000 && (order+disabled).all(Channels::valid))
         groups.forEach { (k,g) ->
             require(k.isNotBlank() && k.length<=110 && k.none(Char::isISOControl))
             require(g.packages.size<=5000 && g.packages.all(::validPackage))
         }
         require(apps.keys.all(::validPackage))
         (apps.values+groups.values.map {it.rule}).forEach {r ->
-            require(r.mode in modes && (r.allow+r.deny+r.order+r.sourceOverrides).all {it in providers})
+            require(r.mode in modes && (r.allow+r.deny+r.order+r.sourceOverrides).all(Channels::valid))
             require(r.favourite.length<=512 && r.exclusive.length<=512 && r.ignore.all {it.length<=512})
         }
         return this
@@ -74,13 +86,24 @@ object PolicyCodec {
             }).validate()
         }
         require(o.get("schema").asInt==2 && o.has("groups") && o.has("apps"))
-        return gson.fromJson(o,Book::class.java).validate()
+        return gson.fromJson(o,Book::class.java).validate().resolved()
     }
 }
 
 object Policies {
     private lateinit var prefs:android.content.SharedPreferences
+    @Volatile var serverName="Custom Server"
+        private set
+    fun rename(text:String):Boolean {
+        val name=text.trim().ifBlank{"Custom Server"}
+        if(name.length>30 || name.any {it.isISOControl()} || providers.any{it.equals(name,true)})return false
+        prefs.edit().putString("serverLabel",name).apply()
+        serverName=name
+        changed()
+        return true
+    }
     @Volatile var book=Book()
+        get()=field.resolved()
         private set
     @Volatile var managed:Set<String> = emptySet()
         private set
@@ -137,6 +160,8 @@ object Policies {
     fun init(c:Context)=load(c.getSharedPreferences("tracked",Context.MODE_PRIVATE))
     @Synchronized internal fun load(storage:android.content.SharedPreferences) {
         prefs=storage
+        serverName=prefs.getString("serverLabel","Custom Server")?:"Custom Server"
+        runCatching{Channels.read(storage.getString("channels5","[]")!!)}.onFailure{Channels.read("[]")}
         following=storage.getStringSet("following4",emptySet()).orEmpty().toSet()
         installed=emptySet()
         switches=providers.toSet()
@@ -160,7 +185,7 @@ object Policies {
         }
     }
     @Synchronized fun save(value:Book) {
-        val checked=value.validate()
+        val checked=value.validate().resolved()
         check(prefs.edit().putString("before2",PolicyCodec.gson.toJson(book))
             .putString("policy2",PolicyCodec.gson.toJson(checked)).commit())
         book=checked; invalid=false;changed();onEdit()
@@ -176,15 +201,23 @@ object Policies {
         check(pkgs.all {allows(it,"Play")}) { "Play request no longer allowed" }
     }
     fun batchChoice(cards:List<AppUpdate>):AppUpdate? {
-        val allowed=cards.filter(::permits).filter { it.reviewOffer==null }
+        val allowed=cards.filter(::batchEligible)
         val pkg=allowed.firstOrNull()?.packageName ?: return null
         require(allowed.all { it.packageName==pkg })
         val order=book.rules(pkg).asReversed().flatMap {it.order}+book.order
-        for(name in order)allowed.firstOrNull {it.source.name==name}?.let {return it}
+        allowed.firstOrNull { it.reviewOffer?.let(::rank)==-1 }?.let{return it}
+        for(name in order)allowed.firstOrNull {(it.reviewOffer?.provider ?: it.source.name)==name}?.let {return it}
         return allowed.firstOrNull {it.installedFrom==it.source.name} ?: allowed.first()
     }
+    fun batchEligible(u:AppUpdate):Boolean {
+        if(!permits(u))return false
+        val o=u.reviewOffer?:return true
+        return o.actionable && (o.code==0L || o.code>u.oldVersionCode) &&
+            !o.verification.endsWith(" review") && o.cert!=PUBLIC_TEST &&
+            !prefs.getBoolean("pin:"+u.packageName,false)
+    }
     fun permits(update:AppUpdate):Boolean {
-        if(update.source.name!="Q8B") return update.reviewOffer==null && allows(update.packageName,update.source.name)
+        if(update.source!=com.apkupdater.data.ui.CustomServerSource) return update.reviewOffer==null && allows(update.packageName,update.source.name)
         val offer=update.reviewOffer ?: return false
         return offer.pkg==update.packageName && rank(offer)!=Int.MAX_VALUE &&
             prefs.getBoolean("enabled3",true) && !prefs.getBoolean("skip:"+offer.key,false) &&
@@ -209,11 +242,15 @@ object Policies {
     fun rank(o:Offer):Int {
         val chain=book.rules(o.pkg)
         val pos=sources(o.pkg).indexOf(o.provider)
-        if(pos<0 || chain.any {o.choice in it.ignore || it.exclusive.isNotEmpty() && it.exclusive!=o.choice})return Int.MAX_VALUE
-        return if(chain.any {it.favourite==o.choice}) -1 else pos
+        if(pos<0 || chain.any {it.ignore.any{key->Channels.choice(key)==o.choice} || it.exclusive.isNotEmpty() && Channels.choice(it.exclusive)!=o.choice})return Int.MAX_VALUE
+        return if(chain.any {Channels.choice(it.favourite)==o.choice}) -1 else pos
     }
 }
 val Offer.provider:String get()=when {
+    channel!=null -> channel.key
+    publisher.startsWith("tg:")->publisher
+    publisher in listOf("Other Telegram","Telegram") && Channels.names.values.count{it.family==publisher}==1 ->
+        Channels.names.values.single{it.family==publisher}.key
     download.isNotEmpty() -> "Direct asset"
     publisher.startsWith("Telegram") -> "Telegram"
     publisher in listOf("Project","Mod asset","Direct asset") -> publisher
@@ -223,7 +260,7 @@ val Offer.provider:String get()=when {
     publisher.equals("github",true) -> "Mod asset"
     else -> "Unknown"
 }
-val Offer.choice get()="$provider|$label|"+if(provider=="Direct asset") origin else ""
+val Offer.choice get()="$provider|"+(if(provider.startsWith("tg:"))"Broadcast" else label)+"|"+if(provider=="Direct asset") origin else ""
 
 
 private object UriText {

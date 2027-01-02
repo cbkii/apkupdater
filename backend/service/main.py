@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import *
 
-VERSION = "3.0.1"
+VERSION = "3.1.5"
 
 
 def ready():
@@ -43,7 +43,8 @@ def ready():
         need(
             ch["source"] in ("Telegram", "Other Telegram", "RockMods")
             and type(ch["id"]) is int
-            and ch["id"] > 0,
+            and ch["id"] > 0
+            and ch.get("fallbackFor", "") in ("", "RockMods"),
             "invalid channel",
         )
     for t in ("aapt", "apksigner", "curl"):

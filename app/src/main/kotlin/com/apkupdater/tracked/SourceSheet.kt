@@ -24,19 +24,19 @@ import kotlinx.coroutines.*
 import java.text.DateFormat
 import java.util.Date
 
-enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE }
+enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL }
 
-@Composable fun SourceSheet(selected:String="", panel:Panel=Panel.DETAILS, close:()->Unit) {
+@Composable fun SourceSheet(selected:String="", panel:Panel=Panel.DETAILS, incoming:Uri?=null, close:()->Unit) {
     val context=LocalContext.current
     androidx.compose.ui.window.Dialog(onDismissRequest=close,
         properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
         Surface(Modifier.fillMaxSize()) {
-            Details(remember { Tracked(context) },selected,panel,close)
+            Details(remember { Tracked(context) },selected,panel,incoming,close)
         }
     }
 }
 
-@Composable private fun Details(store:Tracked,selected:String,panel:Panel,close:()->Unit) {
+@Composable private fun Details(store:Tracked,selected:String,panel:Panel,incoming:Uri?,close:()->Unit) {
 
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
@@ -49,7 +49,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE }
     var task by remember { mutableStateOf<Job?>(null) }
     var review by remember { mutableStateOf<Review?>(null) }
     var revision by remember { mutableIntStateOf(0) }
-    var manual by remember {mutableStateOf<Offer?>(null)}
+    var manualKey by androidx.compose.runtime.saveable.rememberSaveable {mutableStateOf<String?>(null)}
     var installer by remember {mutableStateOf(prefs.getString("installer2","Always ask")!!)}
 
     val apps by produceState<List<Pair<String,String>>>(emptyList(),policy,config) {
@@ -65,8 +65,11 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE }
         val pending=scope.launch(start=CoroutineStart.LAZY) {
             try {block()}
             catch(e:CancellationException){message="Cancelled"}
-            catch(_:PrivateSSH.Busy){message="Q8B is busy. Retry after the current check."}
+            catch(_:PrivateSSH.Busy){message="${Policies.serverName} is busy. Retry after the current check."}
             catch(_:com.jcraft.jsch.JSchException){message="SSH failed. Check Tailscale and pairing."}
+            catch(e:ImportError){message=e.explanation}
+            catch(_:java.util.zip.ZipException){message="Invalid archive. Select a complete APK or split bundle."}
+            catch(_:SecurityException){message="File permission expired. Choose the file again."}
             catch(_:Exception){message="Could not complete verification. Check the package, space and connection."}
             finally {task=null}
         }
@@ -95,13 +98,27 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE }
         }
     }
     BackHandler {back()}
-    val filePicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri ->
-        val o=manual
-        if(o!=null && uri!=null)job("Inspecting chosen file…"){
-            review=withContext(Dispatchers.IO){store.importFile(o,uri)}
-            message=""
-        }
+    fun inspect(o:Offer?,uri:Uri)=job("Reading and verifying APK…"){
+        review=runInterruptible(Dispatchers.IO){store.importFile(o,uri)}
+        message=""
     }
+    val filePicker=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){result->
+        val key=manualKey
+        manualKey=null
+        val o=key?.let{v->store.cache()?.items?.singleOrNull{it.key==v}}
+        if(key!=null && o==null){message="Listing changed. Select the release again.";return@rememberLauncherForActivityResult}
+        if(result.resultCode==android.app.Activity.RESULT_OK)result.data?.data?.let{inspect(o,it)}
+    }
+    fun pick(o:Offer?,any:Boolean){
+        manualKey=o?.key
+        val i=Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+        if(!any)i.putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("application/vnd.android.package-archive","application/zip",
+            "application/octet-stream","application/x-apks","application/x-xapk"))
+        if(android.os.Build.VERSION.SDK_INT>=26)i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+            android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents","primary:Download"))
+        runCatching{filePicker.launch(i)}.onFailure{message="No file picker available. Share the APK from Files."}
+    }
+    LaunchedEffect(incoming){if(incoming!=null)inspect(null,incoming)}
     val handoff=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){
         val active=review
         if(active!=null)job("Checking installed file…"){
@@ -114,7 +131,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE }
             }
             if(found){
                 review=null
-                snapshot=null;store.clearCatalog()
+                store.markInstalled(active);snapshot=store.cache();store.scheduleSync()
                 message="Installed file confirmed. Check to refresh."
             }else message="Cancelled or installation unconfirmed. Check after the installer finishes."
             revision++
@@ -150,22 +167,46 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE }
         }else if(active!=null) {
             var via by remember(active){mutableStateOf(if(active.bundle)"App Manager" else installer)}
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                Text(active.offer.pkg,style=MaterialTheme.typography.titleLarge)
-                Text(active.offer.publisher+" • "+active.offer.label)
-                Text(active.report)
-                if(active.allowed){
+                FileSummary(active)
+                if(active.result.handoff && store.canSend(active.offer)){
                     val choices=if(active.bundle)listOf("App Manager") else installerOptions.drop(1)
                     Choices(choices,via,"Install via"){via=it}
                     Button(enabled=!busy && via in choices,onClick={
                         job("Rechecking file and installer…"){
-                            val target=runCatching {withContext(Dispatchers.IO){store.installer(active,via)}}.getOrNull()
-                            if(target==null)message="Installer unavailable or checks changed. Review the source or choose another installer."
-                            else {message="Waiting for your decision";handoff.launch(target)}
+                            val target=withContext(Dispatchers.IO){store.installer(active,via)}
+                            message="Waiting for your decision"
+                            try{handoff.launch(target)}
+                            catch(_:android.content.ActivityNotFoundException){message="$via unavailable. Check app visibility or choose another installer."}
                         }
                     }){Text("Open installer for review")}
                 }
-                TextButton(enabled=!busy,onClick={active.file.delete();review=null;message="File discarded"}){Text("Discard file")}
+                else if(active.result.handoff) Text("Check tracking, source restrictions and paused or skipped releases before installing.")
+                FileEvidence(active)
+                TextButton(enabled=!busy,onClick={
+                    if(active.file.delete()){review=null;revision++;message="Local copy removed"}else message="Could not remove copy"
+                }){Text("Discard cached copy")}
                 Spacer(Modifier.height(30.dp))
+            }
+        }else if(panel==Panel.LOCAL){
+            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                Text("Import local APK",style=MaterialTheme.typography.headlineSmall)
+                Text("Choose an APK or a complete split bundle. Compare with installed apps without contacting a server.")
+                Row {
+                    Button(enabled=!busy,onClick={pick(null,false)}){Text("Choose APK")}
+                    TextButton(enabled=!busy,onClick={pick(null,true)}){Text("Show all files")}
+                }
+                Text("To match a download to a specific release, open its menu and choose Associate downloaded APK.",style=MaterialTheme.typography.bodySmall)
+                val files=remember(revision){store.savedImports()}
+                if(files.isNotEmpty())Text("Cached copies",style=MaterialTheme.typography.titleMedium)
+                files.forEach{file->
+                    val pkg by produceState("",file){value=withContext(Dispatchers.IO){runCatching{store.detect(file)}.getOrDefault("Unreadable file")}}
+                    Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                        TextButton(modifier=Modifier.weight(1f),enabled=!busy,onClick={
+                            job("Verifying…"){review=runInterruptible(Dispatchers.IO){store.localReview(file)};message=""}
+                        }){Text(pkg+" · "+android.text.format.Formatter.formatShortFileSize(context,file.length()))}
+                        TextButton(enabled=!busy,onClick={if(file.delete())revision++ else message="Could not remove copy"}){Text("Delete")}
+                    }
+                }
             }
         }else if(config){
 
@@ -177,9 +218,9 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE }
             val name=remember(pkg){runCatching {pm.getApplicationLabel(pm.getApplicationInfo(pkg,0)).toString()}.getOrDefault(pkg)}
             val rows=remember(snap,revision){store.ranked(snap?.items.orEmpty().filter {it.pkg==pkg})}
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                if(!store.enabled)Text("Enable Q8B in Settings → Sources to check for releases.")
+                if(!store.enabled)Text("Enable ${Policies.serverName} in Settings → Sources to check for releases.")
                 if(store.conflict)Button(enabled=!busy,onClick={store.keepLocal();refresh()}){Text("Replace server rules with local choices")}
-                snap?.problems?.forEach {Text(it,color=MaterialTheme.colorScheme.error)}
+
                 snap?.takeIf {it.checked>0}?.let {Text("Last check · "+DateFormat.getDateTimeInstance().format(Date(it.checked)),style=MaterialTheme.typography.bodySmall)}
                     var expanded by remember {mutableStateOf(false)}
                     val pinned=remember(revision){store.pinned(pkg)}
@@ -188,10 +229,10 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE }
                     Card(Modifier.fillMaxWidth()){
                         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
                             Text(name,style=MaterialTheme.typography.titleLarge)
-                            Text(pkg+" • "+(store.installed(pkg)?.versionName?:"Absent"),style=MaterialTheme.typography.bodySmall)
-                            Text(if(allowed.isEmpty())"Paused or excluded" else if(rule.favourite.isNotEmpty())"Preferred • "+rule.favourite.substringBeforeLast("|").replace("|"," · ") else "First eligible • "+allowed.first(),color=MaterialTheme.colorScheme.primary)
+                            Text("Installed · "+(store.installed(pkg)?.versionName?:"Unknown")+" · "+(rows.firstOrNull{it.issue=="Installed file"}?.editionName?:"Edition unknown"),style=MaterialTheme.typography.bodyMedium)
+                            Text(if(allowed.isEmpty())"Paused or excluded" else if(rule.favourite.isNotEmpty())"Preferred • "+displayName(rule.favourite.substringBefore("|")) else "Priority · "+displayName(allowed.first()),color=MaterialTheme.colorScheme.primary)
                             Row {
-                                TextButton(enabled=!busy,onClick={expanded=!expanded}){Text(if(expanded)"Less" else "Details (${rows.size})")}
+                                TextButton(enabled=!busy,onClick={expanded=!expanded}){Text(if(expanded)"Less" else "History")}
                                 TextButton(enabled=!busy,onClick={store.toggle("pin:$pkg");revision++}){Text(if(pinned)"Resume" else "Pause")}
                                 TextButton(enabled=!busy && store.enabled && allowed.isNotEmpty(),onClick={refresh(pkg)}){Text("Refresh")}
                             }
@@ -200,34 +241,23 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE }
                                     value=withContext(Dispatchers.IO){store.installedSigner(pkg)==PUBLIC_TEST}
                                 }
                                 if(publicKey)Text("Installed with the public Android test key. Check publisher independently.",color=MaterialTheme.colorScheme.error)
+                                Text(pkg)
+                                snap?.problems?.forEach {Text(Channels.notice(it),color=MaterialTheme.colorScheme.error)}
                                 Text("${allowed.size} eligible sources")
                                 Text("Rules • "+Policies.book.rules(pkg).joinToString {it.mode}.ifBlank {"default"})
                                 store.history(pkg).forEach {
                                     val at=it.substringBefore(" ").toLongOrNull()
                                     val whenText=at?.let { t -> DateFormat.getDateTimeInstance().format(Date(t)) }.orEmpty()
-                                    Text("Confirmed · "+whenText+" · "+it.substringAfter(" ").take(12),style=MaterialTheme.typography.bodySmall)
+                                    val hash=it.substringAfter(" ").substringBefore(" ")
+                                    Text("Confirmed · "+whenText+" · "+displayName(prefs.getString("via:$hash",hash.take(12)).orEmpty()),style=MaterialTheme.typography.bodySmall)
                                 }
                                 TextButton(enabled=!busy,onClick={store.resetSkipped(pkg);update(pkg,rule.copy(favourite="",exclusive="",ignore=emptySet()))}){Text("Reset match decisions")}
                             }
                             if(rows.isEmpty())Text(if(pkg !in Policies.managed)"Add a GitHub asset or configure a server source for this app." else if(snap==null)"Not checked yet" else "No eligible release in this check")
-                            (if(expanded)rows else rows.take(1)).forEach {o->
-                                HorizontalDivider()
-                                val skipped=remember(o,revision){store.skipped(o)}
-                                Text(listOf(o.publisher,o.label).distinct().joinToString(" · "),style=MaterialTheme.typography.titleMedium)
-                                Text(o.version.ifBlank {"Version unverified"}+" • "+o.date)
-                                Text(when{
-                                    skipped->"Skipped"
-                                    o.issue.isNotBlank()->o.issue
-                                    store.last(o).isNotBlank()->store.last(o)
-                                    else->o.hint
-                                },color=MaterialTheme.colorScheme.primary)
-                                if(expanded){
-                                    Text("${o.stage} • ${o.verification} • ${o.bytes/1048576} MiB")
-                                    Text(if(Policies.rank(o)<0)"Preferred match" else "Priority ${Policies.rank(o)+1} • compatible offers listed first")
-                                    if(o.evidence.isNotBlank())Text(o.evidence)
-                                }
-                                if(o.issue.isEmpty() && !skipped)Button(enabled=!busy && store.enabled,onClick={
-                                    job("Downloading…"){
+                        }
+                    }
+                    Releases(store,pkg,rows,busy,refresh={refresh(pkg)},download={o->
+                        job("Downloading from ${o.sourceTitle}…"){
                                         var last=0L
                                         val result=withContext(Dispatchers.IO){
                                             val running=currentCoroutineContext()
@@ -238,26 +268,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE }
                                         }
                                         store.record(result);review=result;message="";revision++
                                     }
-                                }){Text("Download & verify")}
-                                Row {
-                                    if(o.origin.isNotBlank())TextButton(onClick={
-                                        runCatching {context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(o.origin)))}.onFailure {message="No browser available"}
-                                    }){Text("Source")}
-                                    if(o.revision.isNotEmpty())TextButton(enabled=!busy,onClick={store.skip(o);revision++}){Text(if(skipped)"Restore" else "Skip")}
-                                    if(expanded && !skipped)TextButton(enabled=!busy && store.enabled,onClick={manual=o;filePicker.launch(arrayOf("*/*"))}){Text("Import APK")}
-                                }
-                                if(expanded)Choices(listOf("Confirm / prefer","Only this edition","Prefer publisher","Only this provider","Ignore this match"),"Choose","Match"){
-                                    update(pkg,when(it){
-                                        "Only this edition"->rule.copy(exclusive=o.choice,favourite=o.choice)
-                                        "Prefer publisher"->rule.copy(order=listOf(o.provider)+(allowed-o.provider))
-                                        "Only this provider"->rule.copy(deny=rule.deny+(providers-o.provider))
-                                        "Ignore this match"->rule.copy(ignore=rule.ignore+o.choice)
-                                        else->rule.copy(favourite=o.choice)
-                                    })
-                                }
-                            }
-                        }
-                    }
+                    },pick=::pick,skip={store.skip(it);revision++},change={update(pkg,it)})
             }
         }
     }
@@ -280,7 +291,10 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
 
         if(selected.isBlank()){
-            Text(if(connected) "Q8B · paired" else "Q8B · optional",style=MaterialTheme.typography.titleLarge)
+            var label by remember {mutableStateOf(Policies.serverName)}
+            Text(if(connected) "Paired" else "Optional Debian companion server",style=MaterialTheme.typography.titleMedium)
+            OutlinedTextField(label,{label=it.take(30)},label={Text("Server display name")},singleLine=true,modifier=Modifier.fillMaxWidth())
+            TextButton(onClick={changed(if(Policies.rename(label))"Display name saved" else "Choose another name")}){Text("Save name")}
             TextButton(enabled=connected && !busy,onClick={
                 scope.launch {
                     changed("Testing connection…")

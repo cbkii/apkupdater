@@ -29,6 +29,49 @@ class PolicyTest {
             else -> error(m.name)
         }
     } as SharedPreferences
+    @Test fun renamedServerKeepsIdentityAndPreferences(){
+        val id=CustomServerSource.id
+        storage["server"]="preserve"
+        assertTrue(Policies.rename("Workshop"))
+        Policies.load(prefs)
+        assertEquals("Workshop",CustomServerSource.name)
+        assertEquals(id,CustomServerSource.id)
+        assertEquals("preserve",storage["server"])
+        assertFalse(Policies.rename("Play"))
+        assertTrue(Policies.rename(""))
+        assertEquals("Custom Server",CustomServerSource.name)
+    }
+    @Test fun channelRankingIsIndependentOfFamilyAndHandle(){
+        fun directory(title:String)=Channels.read("""[{"key":"tg:1","family":"RockMods","name":"$title"},{"key":"tg:2","family":"RockMods","name":"beta"}]""")
+        try{
+            directory("alpha")
+            val b=Book(order=listOf("tg:2","RockMods","Project","tg:1"))
+            assertEquals(listOf("tg:2","RockMods","Project","tg:1"),b.priority(p).take(4))
+            val separate=b.editSources(setOf(p),"tg:1",false,setOf(p))
+            directory("renamed")
+            assertFalse("tg:1" in separate.sources(p,true))
+            assertTrue("tg:2" in separate.sources(p,true))
+            assertTrue("tg:1" in separate.sources(q,true))
+        }finally{ Channels.read("[]") }
+    }
+    @Test fun warningsDoNotOverrideManualHandoff(){
+        val flags=assess(true,false,true,1,true,true,true)
+        assertEquals(Severity.HIGH,flags.severity)
+        assertTrue(flags.handoff)
+        assertTrue(flags.findings.any{it.text.contains("Different signing")})
+        assertFalse(assess(true,true,false,0,false,false,true).findings.any{it.text.contains("Different signing")})
+        assertTrue(assess(false,false,false,3,false,true,true).handoff)
+        assertFalse(Assessment(blocking="invalid digest").handoff)
+    }
+    @Test fun presetsIntersectAcrossCategoriesAndUnionWithinThem(){
+        val f=Facets().toggle("Tracking","Tracked").toggle("App type","Disabled").toggle("App type","System")
+        val data=mapOf("Tracking" to setOf("Tracked"),"App type" to setOf("Disabled"))
+        assertTrue(f.accepts(data))
+        assertFalse(f.accepts(data- "Tracking"))
+        assertFalse(f.toggle("App type","Disabled").accepts(data))
+        val p=Preset("test",f,"query")
+        assertEquals(p,PolicyCodec.gson.fromJson(PolicyCodec.gson.toJson(p),Preset::class.java))
+    }
     @Before fun setup(){Policies.load(prefs)}
     private val b=Book(groups=mapOf("Team" to Group(setOf(p),Rule("no-play",deny=setOf("Play")))))
     @Test fun explicitAppChoiceOverridesOnlyItsGroupDefault(){
@@ -239,12 +282,34 @@ class PolicyTest {
         assertNull(Policies.batchChoice(rows))
     }
 
-    @Test fun pairedCardsFollowUnderlyingProviderAndNeverAutoInstall() {
+    @Test fun mixedQueueUsesPriorityAndSeparatesWarnings(){
+        fun card(offer:Offer?)=mock(AppUpdate::class.java).also{
+            doReturn(offer).`when`(it).reviewOffer
+            doReturn(p).`when`(it).packageName
+            doReturn(1L).`when`(it).oldVersionCode
+            doReturn(if(offer==null)GitHubSource else CustomServerSource).`when`(it).source
+        }
+        val offer=Offer(p,"Project","Publisher","","b".repeat(64),100,"",code=2,
+            cert="a".repeat(64),verification="signature verified")
+        val store=card(null)
+        val stale=card(offer.copy(issue="Stale • retry repository"))
+        assertSame(stale,Policies.batchChoice(listOf(store,stale)))
+        assertFalse(Policies.batchEligible(card(offer.copy(cert=PUBLIC_TEST))))
+        assertFalse(Policies.batchEligible(card(offer.copy(code=1))))
+        assertFalse(Policies.batchEligible(card(offer.copy(verification="signer review"))))
+        assertFalse(Policies.batchEligible(card(offer.copy(issue="Different package"))))
+        Policies.change(p,Rule(order=listOf("GitHub","Project")))
+        assertSame(store,Policies.batchChoice(listOf(stale,store)))
+        Policies.change(p,Rule(deny=setOf("GitHub","Project")))
+        assertNull(Policies.batchChoice(listOf(stale,store)))
+    }
+
+    @Test fun malformedOfferCannotEnterBatch() {
         val card=mock(AppUpdate::class.java)
         val offer=Offer(p,"Telegram","Publisher","","digest",100,"")
         doReturn(offer).`when`(card).reviewOffer
         doReturn(p).`when`(card).packageName
-        doReturn(Q8BSource).`when`(card).source
+        doReturn(CustomServerSource).`when`(card).source
         Policies.protect(setOf(p))
         assertTrue(Policies.permits(card))
         assertNull(Policies.batchChoice(listOf(card)))

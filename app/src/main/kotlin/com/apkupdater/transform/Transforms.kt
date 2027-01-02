@@ -30,7 +30,8 @@ fun PackageInfo.toAppInstalled(
 	installer,
     installedFrom,
     (applicationInfo?.flags ?: 0) and (android.content.pm.ApplicationInfo.FLAG_SYSTEM or android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0,
-    applicationInfo?.enabled == false
+    applicationInfo?.enabled == false,
+    (applicationInfo?.flags ?: 0) and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP != 0
 )
 
 fun iconUri(packageName: String, id: Int): Uri = Uri.parse("android.resource://$packageName/$id")

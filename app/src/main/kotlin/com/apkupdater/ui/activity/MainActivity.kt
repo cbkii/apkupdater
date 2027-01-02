@@ -4,6 +4,9 @@ import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.runtime.mutableStateOf
 import com.apkupdater.ui.screen.MainScreen
 import com.apkupdater.util.AppVisibility
 import com.apkupdater.util.Downloader
@@ -18,10 +21,25 @@ class MainActivity : ComponentActivity() {
 	private val installLog: InstallLog by inject()
 	private val notification: UpdatesNotification by inject()
 
-	override fun onCreate(savedInstanceState: Bundle?) {
+	private val incoming=mutableStateOf<Uri?>(null)
+    @Suppress("DEPRECATION")
+    private fun offered(i:Intent?){
+        if(i==null)return
+        val uri=when(i.action){
+            Intent.ACTION_SEND->i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?:i.clipData?.takeIf{it.itemCount==1}?.getItemAt(0)?.uri
+            Intent.ACTION_VIEW->i.data
+            else->null
+        }?:return
+        if(uri.scheme=="content" && uri.authority!=packageName+".files" &&
+           checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)==android.content.pm.PackageManager.PERMISSION_GRANTED)
+            incoming.value=uri
+    }
+    override fun onNewIntent(intent:Intent){super.onNewIntent(intent);offered(intent)}
+    override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
 		cleanUpDownloadCache()
-		setContent { MainScreen() }
+		if(savedInstanceState==null)offered(intent)
+        setContent { MainScreen(incoming=incoming.value,consumed={incoming.value=null}) }
 	}
 
 	/**

@@ -22,7 +22,7 @@ class AppsViewModel(
     private val mutex=Mutex()
     private val state=MutableStateFlow<AppsUiState>(AppsUiState.Loading)
     val query=MutableStateFlow("")
-    val filter=MutableStateFlow(AppFilter())
+    val filter=MutableStateFlow(Facets())
     val sortOrder=MutableStateFlow(prefs.appsSortOrder.get())
     fun onSortOrderChange(order:Int){
         prefs.appsSortOrder.put(order)

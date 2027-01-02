@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,7 +32,7 @@ fun displayName(s:String)=when(s){
     "Other Telegram"->"Other Telegram"
     "ApkMirror"->"APKMirror"
     "ApkPure"->"APKPure"
-    else->s
+    else->Channels.names[s]?.display ?: s
 }
 
 private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,AptoideSource,
@@ -40,8 +41,8 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
 @Composable private fun Logo(source:String){
     val id=logos[source]?.resourceId
     if(id!=null) Icon(painterResource(id),null,Modifier.size(22.dp),tint=MaterialTheme.colorScheme.primary)
-    else Icon(when(source){
-        "Telegram","Other Telegram"->Icons.Default.Send
+    else Icon(when(Channels.names[source]?.family ?: source){
+        "Telegram","Other Telegram"->Icons.AutoMirrored.Filled.Send
         "Direct asset"->Icons.Default.Link
         "Project"->Icons.Default.Code
         "Mod asset"->Icons.Default.Build
@@ -121,12 +122,13 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
     var enabledStores by remember {mutableStateOf(storesAtOpen)}
     var error by remember {mutableStateOf("")}
     var details by remember {mutableStateOf(false)}
+    var pack by remember {mutableStateOf(false)}
     val scroll=rememberScrollState()
 
     var confirm by remember {mutableStateOf("")}
 
     val available=Policies.available()
-    val order=if(global)(draft.order+providers).distinct() else draft.priority(targets.first())
+    val order=draft.priority(targets.firstOrNull().orEmpty())
     val enabled=(enabledStores+feeds)-draft.disabled
     val allowed=remember(draft,revision,targets,enabledStores){
         if(global)listOf(order.filter {it in enabled})
@@ -183,6 +185,7 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
                     confirmButton={TextButton(onClick={toggle(confirm,true);confirm=""}){Text("Enable on save")}},
                     dismissButton={TextButton(onClick={confirm=""}){Text("Cancel")}})
                 if(details && pkg!=null)SourceSheet(pkg){details=false;onClose()}
+                if(pack)PackDialog(draft,targets,{pack=false}){draft=it;pack=false}
                 if(!global){
                     Text(name.ifBlank{pkg.orEmpty()},style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
                     if(pkg!=null)Text(pkg,style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -201,10 +204,11 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
                 }
                 HorizontalDivider()
                 Column(Modifier.weight(1f).verticalScroll(scroll),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                    if(!global)TextButton(onClick={pack=true}){Text("Source pack · "+if(pkg==null)"Import" else "Import or export")}
                     PriorityList(active,order,::reason,partial={s->
                         val n=allowed.count {s in it}
                         if(n in 1 until allowed.size)"$n of ${allowed.size} enabled"
-                        else if(s in active && s in feeds && s !in available)"Requires Q8B"
+                        else if(s in active && s in feeds && s !in available)"Requires ${Policies.serverName}"
                         else if(pkg!=null && pkg !in Policies.managed && s in feeds && s in active)"Needs setup"
                         else ""
                     },move={s,delta->
