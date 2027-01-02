@@ -21,7 +21,8 @@ data class Offer(
     val code:Long=0, val version:String="", val download:String="", val cert:String="", val hint:String="",val stage:String="metadata",
     val evidence:String="",val verification:String="unverified",val local:Boolean=false,val channel:Channel?=null,val facts:Facts?=null,
     val serverVariant:String?=null,val serverState:String?=null,
-    val learned:Boolean=false,val failures:Int=0,val lastSuccess:Long=0
+    val learned:Boolean=false,val failures:Int=0,val lastSuccess:Long=0,
+    val predecessor:String?=null
 ) {
     val remote get() = download.isEmpty() && !local
     val sourceKey get() = "$pkg|$publisher|$label|$origin"
@@ -160,7 +161,10 @@ class Tracked(context:Context) {
     fun rememberInstall(pkg:String,stamp:String) {
         prefs.edit().putString("history:"+pkg,(listOf(stamp)+history(pkg)).distinct().take(8).joinToString("\n")).apply()
     }
-    private fun sync(spec:String,profiles:Set<String>,links:List<Follow>,eligible:Set<String>?,level:Int):String {
+    private fun sync(spec:String,profiles:Set<String>,links:List<Follow>,eligible:Set<String>?,hello:JSONObject):String {
+        val level=hello.optInt("smart")
+        val proofs=hello.optJSONArray("compareInstalled")
+        val compare=(0 until (proofs?.length()?:0)).map{proofs!!.getString(it)}.toSet()
         val smart=level>=1
         val existing=rawCache()?.items.orEmpty().groupBy{it.pkg}
         val items=JSONObject()
@@ -180,7 +184,7 @@ class Tracked(context:Context) {
             }
             val skipped=prefs.getStringSet("skips:$p",emptySet()).orEmpty().toList().takeLast(40)
             val row=JSONObject()
-            val baseline=baseline(p,existing[p].orEmpty())
+            val baseline=baseline(p,existing[p].orEmpty(),compareFile=p in compare && sources.isNotEmpty())
             if(level>=2){
                 val skipVariants=chain.flatMap{it.excludedVariants}.distinct()
                 row.put("installedName",current.versionName.orEmpty().take(160))
@@ -239,7 +243,7 @@ class Tracked(context:Context) {
                     val profiles=capabilities.getJSONArray("packages")
                     val packages=(0 until profiles.length()).map{profiles.getString(it)}.toSet()
                     Policies.protect(packages)
-                    sync(spec,packages,followed(),null,capabilities.optInt("smart"))
+                    sync(spec,packages,followed(),null,capabilities)
                 }.onFailure { android.util.Log.i("APKUpdater","Rules pending next check") }
             }
         }
@@ -286,7 +290,7 @@ class Tracked(context:Context) {
             val profiles=hello.getJSONArray("packages")
             val managed=(0 until profiles.length()).map { profiles.getString(it) }.toSet()
             Policies.protect(managed)
-            val token=sync(spec,managed,links,eligible,hello.optInt("smart"))
+            val token=sync(spec,managed,links,eligible,hello)
             val requested=managed+links.map { it.pkg }
             check(enabled && startBook==Policies.book && selection==Policies.following && enabledBefore.intersect(stores.toSet())==Policies.global().intersect(stores.toSet()) && !Thread.currentThread().isInterrupted)
             val data=if(only.isEmpty() || only in requested)
@@ -315,7 +319,7 @@ class Tracked(context:Context) {
                     r.getString("sha"),r.getLong("size"),r.getString("date"),issue,
                     r.getLong("code"),r.getString("version"),cert=r.getString("cert"),stage=r.getString("stage"),evidence=r.getString("evidence"),verification=r.getString("verification"),
                     channel=r.optJSONObject("channel")?.let{gson.fromJson(it.toString(),Channel::class.java)},
-                    serverVariant=r.optString("variant"),serverState=r.optString("eligibility"),
+                    serverVariant=r.optString("variant"),predecessor=r.optString("predecessor"),serverState=r.optString("eligibility"),
                     learned=r.optBoolean("learned"),failures=r.optInt("failures"),lastSuccess=r.optLong("lastSuccess"),
                     facts=r.optJSONObject("facts")?.let{gson.fromJson(it.toString(),Facts::class.java)})
                 if(issue.isBlank() && entry.stage!="monitor")require(hex64.matches(entry.revision) && hex64.matches(entry.cert) &&

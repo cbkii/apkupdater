@@ -84,7 +84,8 @@ def classify(row, o, public_key, *, preferences=True):
         return "Unverified"
     key = identity(o)
     installed = row.get("installedVariant")
-    if (installed and installed != key) or (not installed and o["source"]!="Project"):
+    linked = row.get("installedSha") and o.get("predecessor") == row["installedSha"] and o.get("variant") == key
+    if (installed and installed != key) or (not installed and o["source"]!="Project" and not linked):
         return "Alternative"
     if preferences and (not allowed(row,key) or row.get("variantPrefer") and row["variantPrefer"]!=key):
         return "Alternative"

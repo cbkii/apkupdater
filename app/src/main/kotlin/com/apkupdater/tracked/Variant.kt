@@ -59,7 +59,10 @@ fun classify(o:Offer, base:InstalledEdition, rules:List<Rule>):ResultKind {
     if(!o.serverVariant.isNullOrEmpty() && o.serverVariant!=id)return ResultKind.Unverified
     if(!o.serverState.isNullOrEmpty() && o.serverState!="Upgrade")return ResultKind.Alternative
     if(base.variant.isNotBlank() && base.variant!=id)return ResultKind.Alternative
-    if(base.variant.isBlank() && o.provider!="Project")return ResultKind.Alternative
+    // A rolling feed often no longer lists the installed file. A predecessor
+    // must reference the exact installed bytes and this exact edition.
+    val linked=base.sha.isNotBlank() && o.predecessor==base.sha && o.serverVariant==id && o.serverState=="Upgrade"
+    if(base.variant.isBlank() && o.provider!="Project" && !linked)return ResultKind.Alternative
     val abi=o.facts?.abi.orEmpty()
     if(abi.isNotEmpty() && base.abi.isNotEmpty() && abi.none{it in base.abi})return ResultKind.Alternative
     if(rules.any{it.blocksVariant(id) || it.preferredVariant.isNotEmpty() && it.preferredVariant!=id ||
@@ -81,7 +84,7 @@ fun Rule.blocksVariant(id:String)=id in excludedVariants || onlyVariant.isNotEmp
 fun Rule.clearMatch()=copy(favourite="",exclusive="",ignore=emptySet(),preferredVariant="",onlyVariant="",
     variantName="",excludedVariants=emptySet(),preferredSource="",onlySource="")
 
-@Synchronized fun Tracked.baseline(pkg:String,rows:List<Offer>):InstalledEdition? {
+@Synchronized fun Tracked.baseline(pkg:String,rows:List<Offer>,compareFile:Boolean=false):InstalledEdition? {
     val appInfo=installed(pkg) ?: return null
     val saved=Policies.baseline(pkg)
     val same=saved!=null && saved.at==appInfo.lastUpdateTime && saved.code==appInfo.code() && saved.name==appInfo.versionName.orEmpty()
@@ -89,7 +92,7 @@ fun Rule.clearMatch()=copy(favourite="",exclusive="",ignore=emptySet(),preferred
     val path=appInfo.applicationInfo?.sourceDir?.let(::File) ?: return null
     val signer=installedSigner(pkg)
     val possible=rows.filter{it.pkg==pkg && it.code==appInfo.code() && it.cert==signer && it.bytes==path.length()}
-    val sha=if(same && saved.sha.isNotEmpty())saved.sha else if(possible.isEmpty())"" else
+    val sha=if(same && saved.sha.isNotEmpty())saved.sha else if(possible.isEmpty() && !compareFile)"" else
         runCatching{fileHash(path)}.getOrDefault("")
     val exact=possible.filter{it.revision==sha && sha.isNotBlank()}
     val match=exact.distinctBy{it.variantId}.singleOrNull()

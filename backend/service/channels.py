@@ -85,13 +85,14 @@ def releases(channel, terms, allow=True):
             linkSchema=2,
             terms=terms,
             cursor=result["cursor"],
-            rows={**(old.get("rows", {}) if old.get("terms")==terms else {}), **result["rows"]},
+            rows={**{k:v for k,v in old.get("rows", {}).items()
+                     if k in terms and old.get("terms",{}).get(k)==terms[k]}, **result["rows"]},
         )
         save(file, old)
     return {
         k: v
         for k, v in old.get("rows", {}).items()
-        if k in terms and 0 <= time.time() - v["edited"] < 180 * 86400
+        if k in terms and old.get("terms",{}).get(k)==terms[k] and 0 <= time.time() - v["edited"] < 180 * 86400
     }
 
 

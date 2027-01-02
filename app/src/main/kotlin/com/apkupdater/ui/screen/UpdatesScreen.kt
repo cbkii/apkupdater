@@ -213,6 +213,7 @@ fun UpdatesScreen(
 	val state = viewModel.state().collectAsStateWithLifecycle().value
 	val watched = viewModel.watched.collectAsStateWithLifecycle().value
 	val installedSide: @Composable ColumnScope.() -> Unit = {
+        if(!isTv)com.apkupdater.tracked.OtherReleases(viewModel.isChecking.collectAsStateWithLifecycle().value)
 		state.onLoading {
 			UpdatesScreenLoading()
 		}.onIdle {
@@ -878,7 +879,7 @@ fun ColumnScope.UpdatesScreenSuccess(
 			// the one that was, and the button offers the full check.
 			UpdatesEmpty(
 				title = if (only != null) stringResource(R.string.source_no_updates, only.name)
-					else stringResource(R.string.all_up_to_date),
+					else "No eligible updates",
 				hint = stringResource(R.string.check_all_prompt),
 				onCheck = onCheck
 			)

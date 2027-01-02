@@ -212,6 +212,7 @@ private fun Offer.verdict(cert:String)=when{
                         }
                     }
                 }
+                installed?.let{otherReason(o,it,status)}?.takeIf{it!=o.issue}?.let{Note(it)}
                 Text(o.editionName,style=MaterialTheme.typography.titleSmall)
                 Text(listOf(o.channel?.original.orEmpty(),o.sourceTitle).filter{it.isNotBlank()}.distinct().joinToString(" via "),style=MaterialTheme.typography.bodyMedium)
                 Note(listOf(o.sizeText(),o.publication).filter{it.isNotBlank()}.joinToString(" · "))

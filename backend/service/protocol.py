@@ -362,6 +362,8 @@ def handle(command, out):
             res = dict(
                 schema=2, smart=2, target=target_id(),
                 packages=packages,
+                compareInstalled=[p for p,profile in CONFIG["apps"].items()
+                                  if profile.get("baseline") and profile.get("edition")],
                 token=read(POLICY).get("token", ""),
                 channels=channels.directory(),
                 annotations=annotations(),
@@ -461,7 +463,7 @@ def proof(pkg, row, src, label, link, sha, stamp, profile, ledger):
             notes.insert(0,"Version code below earlier release · check edition")
     if not history or history[0]["sha"] != sha:
         history = [
-            dict(sha=sha, code=m["code"], version=m["version"], at=int(time.time()), cert=m["cert"])
+            dict(sha=sha, code=m["code"], version=m["version"], at=int(time.time()), cert=m["cert"], link=link)
         ] + history[:5]
         ledger[key] = history
     for x in history[1:4]:
@@ -484,6 +486,53 @@ def proof(pkg, row, src, label, link, sha, stamp, profile, ledger):
         ),
         facts=facts, learned=continued,
     )
+
+
+def cached_post(pkg, src, label, row, channel, job, profile, ledger):
+    """Recover only a recent, attributed download, never a bare file in cache."""
+    sha = job.get("sha", "")
+    link = job.get("link", "")
+    if (not sha or not link.startswith("https://") or job.get("target") != target_id()
+            or job.get("termsHash", digest(profile.get("terms"))) != digest(profile.get("terms"))
+            or not 0 <= time.time()-job.get("success", 0) < 7*86400
+            or not permitted(row, src, label, sha, link)):
+        return None
+    key = digest([pkg, src, label, ""])
+    receipt = next((r for r in ledger.get(key, []) if r["sha"] == sha), None)
+    if not receipt or receipt.get("link", link) != link:
+        return None
+    try:
+        f = locate(sha)
+    except FileNotFoundError:
+        return None
+    meta = inspect_apk.inspect(f.stem)["meta"]
+    if (meta["pkg"] != pkg or meta["cert"] != receipt["cert"] or meta["code"] != receipt["code"]
+            or targets.mismatch(meta, CONFIG)):
+        return None
+    stamp = datetime.datetime.fromtimestamp(job["success"], datetime.timezone.utc)
+    item = proof(pkg, row, src, label, link, sha, stamp.strftime("Cached %Y-%m-%d %H:%M UTC"), profile, ledger)
+    item["evidence"] += "\nEarlier verified download · publisher freshness unknown"
+    return dict(item, pkg=pkg, channel=job.get("channel") or channels.display(channel))
+
+
+def identify(offer, state, profile, ledger):
+    # The old file can disappear from a rolling feed. Match the installed digest
+    # against recorded edition evidence, never against a source preference.
+    key = variants.identity(offer)
+    offer["variant"] = key
+    offer.pop("predecessor", None)
+    old = state.get("installedSha")
+    if not old or state.get("installedVariant") or old == offer["sha"] or state.get("signer") != offer["cert"]:
+        return
+    src, label = offer["source"], offer["edition"]
+    history = ledger.get(digest([offer["pkg"], src, label, offer["link"] if src=="Direct asset" else ""]), [])
+    exact = any(r.get("variant")==key and r["sha"]==old and r["cert"]==offer["cert"] for r in history)
+    mapped = (profile.get("baseline")==old and label and label!="Broadcast"
+              and profile.get("edition","").casefold()==label.casefold()
+              and src in ("RockMods","Mod asset") and not offer.get("channel")
+              and not set((offer.get("facts") or {}).get("markers",[])).intersection({"revanced","lspatch","morphe"}))
+    if exact or mapped:
+        offer["predecessor"] = old
 
 
 def catalog(token, only="", background=False):
@@ -590,8 +639,10 @@ def catalog(token, only="", background=False):
                 # Exclude successful or deferred apps from a shared fallback lookup too.
                 feeds[arg["id"]] = {k: v for k, v in feeds[arg["id"]].items() if eligible_fallback(k)}
         job = jobs.get(key, {})
-        if job.get("target",target_id())!=target_id():
+        if job.get("target",target_id())!=target_id() or (
+                kind=="telegram" and job.get("termsHash",digest(p.get("terms")))!=digest(p.get("terms"))):
             job = {}
+            old.pop(key,None)
         job["target"]=target_id()
         monitor = row.get("behaviour")=="monitor"
         fresh = (not only or background) and 0 <= time.time() - job.get("success", 0) < 1800
@@ -611,6 +662,14 @@ def catalog(token, only="", background=False):
                     answers[key] = prior
                     continue
             if retry or remaining() < 6:
+                if kind=="telegram" and not monitor and not job.get("error"):
+                    try:
+                        recovered=cached_post(pkg, src, label, row, arg, job, p, ledger)
+                    except (ValueError, OSError, zipfile.BadZipFile):
+                        recovered=None
+                    if recovered:
+                        answers[key]=recovered
+                        continue
                 issue = (
                     job.get("error", "Check deferred · refresh this app")
                     if retry
@@ -730,7 +789,10 @@ def catalog(token, only="", background=False):
                         )
                 item = scanned[ident].get(pkg)
                 if not item:
-                    if (
+                    recovery = None if monitor else cached_post(pkg, src, label, row, arg, job, p, ledger)
+                    if recovery:
+                        answers[key] = recovery
+                    elif (
                         not monitor and prior
                         and prior.get("sha")
                         and 0 <= time.time() - job.get("success", 0) < 7 * 86400
@@ -783,6 +845,9 @@ def catalog(token, only="", background=False):
                 answers[key] = dict(result, pkg=pkg)
                 job["failures"]=0
                 job.update(success=now, next=0, error="", link=link, sha=sha, version=version)
+                if kind=="telegram":
+                    job["termsHash"]=digest(p.get("terms"))
+                    job.pop("channel",None)
             else:
                 need(False, issue)
         except Exception as exc:
@@ -859,7 +924,14 @@ def catalog(token, only="", background=False):
     for key,offer in answers.items():
         state = rules.get(offer["pkg"], {})
         if offer.get("sha"):
-            offer["variant"] = variants.identity(offer)
+            identify(offer, state, CONFIG["apps"].get(offer["pkg"],{}), ledger)
+            src, label = offer["source"], offer["edition"]
+            history = ledger.get(digest([offer["pkg"], src, label, offer["link"] if src=="Direct asset" else ""]), [])
+            for record in history:
+                if record["sha"] == offer["sha"] and "variant" not in record:
+                    record["variant"] = offer["variant"]
+            if key in identities and jobs.get(key,{}).get("sha")==offer["sha"] and offer.get("channel"):
+                jobs[key]["channel"] = offer["channel"]
             # A preference can change offline. Transmit the file assessment
             # separately so the phone can immediately apply its latest rules.
             if state.get("installedName"):
@@ -872,6 +944,7 @@ def catalog(token, only="", background=False):
             offer["target"]=target_id()
         offer["failures"]=jobs.get(key,{}).get("failures",0)
         offer["lastSuccess"]=jobs.get(key,{}).get("success",0)
+    save(R / "jobs.json", jobs)
     save(R / "results.json", answers)
     save(R / "history.json", ledger)
     out = []

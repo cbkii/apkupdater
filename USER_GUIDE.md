@@ -1,6 +1,6 @@
-# APKUpdater · Preview 11
+# APKUpdater · Preview 12
 
-Install the signed **APKUpdater-Tracked-preview11.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
+Install the signed **APKUpdater-Tracked-preview12.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
 
 ## Everyday use
 
@@ -13,6 +13,10 @@ Install the signed **APKUpdater-Tracked-preview11.apk** over your previous previ
 5. Check **Home → Custom Server**, or use the large check button for all enabled sources. Stop cancels the phone request. A running server transfer can still finish.
 6. Open **Updates → Update**. APKUpdater retrieves and verifies the selected APK and opens your chosen installer. For an advisory, read the warning and choose **Open installer** if you want to proceed. For comparison or an alternative edition use **Review**.
 7. **Update All** shows a count of eligible applications. App Manager receives verified single APKs together in a queue. Confirm each installation as required. The Android installer receives one at a time. **Retry incomplete** retries failed or unconfirmed entries. Check the installed version first if you left the installer running in the background.
+
+**Missing a result?** Open **Updates → Review other releases** on your phone. This shows permitted alternatives, older builds, rebuilds and unfinished checks separately. Tap an app for its releases, manual download or a targeted refresh. **No eligible updates** means no upgrade was confirmed. A failed check can still need attention. A new signature may prevent an in-place update.
+
+A rolling feed can replace the old file. When available, the server compares the phone’s installed digest with a matching edition record. Changes to other apps’ searches no longer clear unchanged Telegram results. A recent verified file can return even if its post has left the feed. A cached result does not guarantee that the publisher has no newer release.
 
 ## Choose how each app updates
 

@@ -1,4 +1,4 @@
-# APKUpdater service 3.1.7
+# APKUpdater service 3.1.8
 
 The Debian companion is optional. A restricted SSH command starts a process for each request. There is no daemon, new listener, cron job, inbound HTTP, password exchange or shared Telegram login. One service account serves one policy owner. The package contains no profiles, signing material, downloads or channel IDs. The architecture-independent package targets Debian 13 with Python 3.11 or later and native Android build tools.
 
@@ -7,7 +7,7 @@ The Debian companion is optional. A restricted SSH command starts a process for 
 Check the release hashes first. On the Debian host run
 
 ```sh
-sudo apt install ./apkupdater-service_3.1.7_all.deb
+sudo apt install ./apkupdater-service_3.1.8_all.deb
 apkupdater-service init
 apkupdater-service doctor
 ```
@@ -119,3 +119,9 @@ systemctl --user disable --now apkupdater-prefetch.timer
 ```
 
 The optional hourly job runs at idle I/O priority with a CPU quota and a memory limit. Stop the timer before rollback or removal. The installer never starts it. Old clients do not opt into background preparation. Before downgrading the server, use a compatible client and restore matching pre-upgrade private state while disabled. A newer client suppresses monitor-only server queries if the older service lacks the capability.
+
+### Release continuity
+
+The optional compareInstalled list in profiles2 lets the paired client hash an installed APK once for a permitted profile with an edition and baseline. The client reuses the digest until that package changes. A recorded same-edition predecessor or a matching configured baseline with a corresponding edition label can link a newer file after an older release rolls off the feed. The phone independently checks the installed digest, variant identifier, signer, numeric progression and current policy. Keep baseline and edition mappings accurate. Unknown editions remain manual.
+
+A feed edit preserves unchanged package queries. When the feed is incomplete, a permitted Telegram download from the previous seven days can be reconstructed from its successful job, package history and verified bytes. An unreferenced APK alone is insufficient. Recovery does not reset the source timestamp or the Telegram budget.

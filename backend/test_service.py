@@ -190,6 +190,58 @@ class Tests(unittest.TestCase):
             p.catalog(self.sync(token)["token"],pkg)
             read_feed.assert_called_once()
 
+    def test_rolling_feed_requires_positive_installed_evidence(self):
+        o=dict(pkg=pkg,source="RockMods",edition="RockMods",code=5404,version="5.4.4",
+               cert="c"*64,sha="a"*64,verification="signature verified",link="https://example.org")
+        row=dict(self.row,code=5213,installedName="5.2.13",installedSha="b"*64,signer=o["cert"])
+        profile=dict(edition="RockMods",baseline=row["installedSha"])
+        def verdict(profile=profile,ledger=None):
+            p.identify(o,row,profile,ledger or {})
+            return p.variants.classify(row,o,p.TEST)
+        self.assertEqual(verdict(),"Upgrade")
+        self.assertEqual(verdict(dict(profile,edition="Other")),"Alternative")
+        self.assertEqual(verdict(dict(profile,baseline="e"*64)),"Alternative")
+        receipt=dict(sha=row["installedSha"],cert=o["cert"],variant=p.variants.identity(o))
+        ledger={p.digest([pkg,o["source"],o["edition"],""]):[receipt]}
+        self.assertEqual(verdict({},ledger),"Upgrade")
+        row.update(variantExclude=[receipt["variant"]])
+        self.assertEqual(verdict({},ledger),"Alternative")
+        row.update(variantExclude=[],installedVariant="d"*64)
+        self.assertEqual(verdict(),"Alternative")
+
+    def test_cached_post_rechecks_history_target_time_and_policy(self):
+        import time
+        channel=dict(id=12345,name="example1",source="Telegram")
+        row=dict(self.row,individual=True,sources=["tg:12345"])
+        link="https://example.org/file"
+        sha="f"*64
+        job=dict(sha=sha,link=link,success=time.time(),target=p.target_id())
+        ledger={p.digest([pkg,"tg:12345","Broadcast",""]):[dict(sha=sha,code=8,cert="other")]}
+        meta=dict(pkg=pkg,code=8,cert="other")
+        def find(**changes):
+            return p.cached_post(pkg,"tg:12345","Broadcast",row,channel,dict(job,**changes),{},ledger)
+        with patch.object(p,"locate",return_value=Path(sha+".apk")), patch.object(p.targets,"mismatch",return_value=""), \
+             patch.object(p.inspect_apk,"inspect",return_value=dict(meta=meta)), \
+             patch.object(p,"proof",return_value=dict(sha=sha,evidence="")) as proof:
+            self.assertEqual(find()["sha"],sha)
+            self.assertIsNone(find(success=time.time()-8*86400))
+            self.assertIsNone(find(target="old"))
+            self.assertIsNone(find(termsHash="obsolete"))
+            self.assertIsNone(find(sha="d"*64))
+            row.update(skip=[sha])
+            self.assertIsNone(find())
+            row.update(skip=[],sources=[])
+            self.assertIsNone(find())
+            proof.assert_called_once()
+
+    def test_terms_edits_only_invalidate_changed_packages(self):
+        import time
+        path=root/"feed-98541.json"
+        ch=dict(id=98541,name="sample")
+        save(path,dict(at=0,terms={"a":["one"],"b":["two"]},rows={k:dict(edited=time.time()) for k in "ab"}))
+        with patch.object(channels,"call",return_value=dict(rows={},cursor=3)):
+            self.assertEqual(list(channels.releases(ch,{"a":["one"],"b":["new"]})),["a"])
+
     def test_legacy_mirror_requires_label_check(self):
         channel=dict(id=12345,name="example1",source="Telegram")
         self.row.update(individual=True,sources=["tg:12345"])

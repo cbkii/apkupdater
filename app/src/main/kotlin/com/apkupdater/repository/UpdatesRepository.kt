@@ -130,7 +130,7 @@ class UpdatesRepository(
                     sourceObjs.add(CustomServerSource)
                     sourceFlows.add(flow {
                         val cards = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                            appsRepository.releases.updatesFor(filtered)
+                            appsRepository.releases.updatesFor(filtered,target)
                         }
                         emit(cards)
                     })

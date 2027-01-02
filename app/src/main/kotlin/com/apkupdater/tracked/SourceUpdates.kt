@@ -20,8 +20,10 @@ fun Tracked.ranked(items: List<Offer>) = items.filter {
 }.thenByDescending { o -> Policies.book.rules(o.pkg).any{it.preferredVariant==o.variantId} }
     .thenBy { Policies.rank(it) }.thenByDescending { it.learned }.thenByDescending { it.code })
 
-fun Tracked.updatesFor(apps: List<AppInstalled>): List<AppUpdate> {
-    val snapshot = refresh(eligible=apps.map { it.packageName }.toSet())
+fun Tracked.updatesFor(apps: List<AppInstalled>,target:String?=null): List<AppUpdate> {
+    // A targeted retry is not a new inventory. Keep other apps' rules and offers.
+    val snapshot = if(target==null)refresh(eligible=apps.map { it.packageName }.toSet())
+        else if(apps.any { it.packageName==target })refresh(only=target) else return emptyList()
     return cards(apps,snapshot)
 }
 

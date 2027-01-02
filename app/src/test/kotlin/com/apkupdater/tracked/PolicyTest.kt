@@ -155,6 +155,27 @@ class PolicyTest {
         assertNotEquals(edition,competitor.variantId)
     }
 
+    @Test fun rollingFeedRequiresLinkedInstalledBytesAndSeparatesManualOffers(){
+        val base=InstalledEdition("5.2.13",5213,"a".repeat(64),sha="b".repeat(64))
+        val raw=Offer(p,"RockMods","Edition","https://example.org/file","c".repeat(64),42,"",
+            code=5404,version="5.4.4",cert=base.signer,verification="signature verified")
+        val linked=raw.copy(predecessor=base.sha,serverVariant=raw.variantId,serverState="Upgrade")
+        val mismatch=linked.copy(cert="d".repeat(64))
+        val older=linked.copy(version="5.2.0")
+        val pending=raw.copy(version="",code=0,issue="Browser queued")
+        val installed=raw.copy(revision=base.sha)
+        val all=listOf(mismatch,linked,older,pending,installed)
+        val rules=emptyList<Rule>()
+        assertEquals(listOf(linked),upgrades(all,base,rules))
+        assertEquals(setOf(mismatch,older,pending),otherReleases(all,base,rules).map{it.first}.toSet())
+        assertTrue(upgrades(listOf(raw),base,rules).isEmpty())
+        assertTrue(upgrades(listOf(linked),base.copy(sha="e".repeat(64)),rules).isEmpty())
+        assertTrue(upgrades(listOf(linked),base.copy(variant="f".repeat(64)),rules).isEmpty())
+        assertTrue(upgrades(listOf(linked.copy(label="Other")),base,rules).isEmpty())
+        assertTrue(upgrades(listOf(linked),base,listOf(Rule(excludedVariants=setOf(raw.variantId)))).isEmpty())
+        assertTrue(upgrades(listOf(linked.copy(serverState="Alternative")),base,rules).isEmpty())
+    }
+
     @Test fun competingBroadcastsDoNotReplaceAnInstalledBeta(){
         val c=Channel(key="tg:12345",advertised="beta · premium · arm64")
         val o=Offer(p,c.key,"Broadcast","https://example.org/","a".repeat(64),77,"",
