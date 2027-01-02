@@ -630,7 +630,7 @@ fun NavHost(
 		val progress=updatesViewModel.state().collectAsStateWithLifecycle().value
         val known=(progress as? com.apkupdater.data.ui.UpdatesUiState.Success)?.updates.orEmpty()
             .filter{it.reviewOffer==null && com.apkupdater.tracked.Policies.isUpgrade(it)}.map{it.packageName}.toSet()
-        AppsScreen(appsViewModel,known,checkOne=updatesViewModel::checkPackage,
+        AppsScreen(appsViewModel,known,updates=updatesViewModel,checkOne=updatesViewModel::checkPackage,
             seeUpdates={mainViewModel.navigateTo(navController,Screen.Updates.route)}) { app ->
 			// A package name is dotted and has no spaces, which SearchRepository routes
 			// straight to a by-package lookup instead of through search ranking — the exact
@@ -644,6 +644,7 @@ fun NavHost(
 			updatesViewModel,
 			searchViewModel,
 			onOpenUpdates = { mainViewModel.navigateTo(navController, Screen.Updates.route) },
+            onApps = { mainViewModel.navigateTo(navController, Screen.Apps.route) },
 			// Home's ⋮ → "Sources settings": straight to the page that switches them.
 			onSchedule = {
                 settingsViewModel.setUpdates()

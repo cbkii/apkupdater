@@ -99,7 +99,8 @@ class UpdatesRepository(
         onSourceAnswered: ((Source) -> Unit)? = null,
         only: Source? = null,
         scheduled: Boolean = false,
-        target: String? = null
+        target: String? = null,
+        onIncomplete:(String)->Unit={}
     ) = flow<List<AppUpdate>> {
         fun include(source: Source) = isEnabled(source) && (only == null || only == source) &&
             (target==null || if(source==CustomServerSource)
@@ -133,7 +134,7 @@ class UpdatesRepository(
                     sourceObjs.add(CustomServerSource)
                     sourceFlows.add(flow {
                         val cards = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                            appsRepository.releases.updatesFor(filtered,target)
+                            appsRepository.releases.updatesFor(filtered,target,onIncomplete)
                         }
                         emit(cards)
                     })

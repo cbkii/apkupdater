@@ -63,6 +63,7 @@ import androidx.compose.material3.*
 fun AppsScreen(
     viewModel:AppsViewModel=koinViewModel(),
     nativeUpdates:Set<String> = emptySet(),
+    updates:com.apkupdater.viewmodel.UpdatesViewModel?=null,
     checkOne:(suspend (String)->String)?=null,
     seeUpdates:(()->Unit)?=null,
     onFindUpdates:(AppInstalled)->Unit={}
@@ -90,7 +91,7 @@ fun AppsScreen(
     var detail by rememberSaveable {mutableStateOf("")}
     if(detail.isNotEmpty()){
         val app=inventory.firstOrNull{it.packageName==detail}
-        SourceSheet(detail,checkOne=checkOne,seeUpdates=seeUpdates,find=app?.let{{detail="";onFindUpdates(it)}}){detail=""}
+        SourceSheet(detail,updates=updates,checkOne=checkOne,seeUpdates=seeUpdates,find=app?.let{{detail="";onFindUpdates(it)}}){detail=""}
     }
     val sections=remember(apps,index,filter.group){
         if(filter.group in setOf("Smart groups","Groups","On-device access"))apps.flatMap { app->
@@ -139,6 +140,11 @@ fun AppsScreen(
                     Modifier.weight(1f).padding(vertical=6.dp),style=MaterialTheme.typography.bodyMedium)
                 if(selecting)TextButton(onClick={selection=if(selected==visible)emptySet() else visible}){
                     Text(if(selected==visible)"Deselect all" else "Select all ${visible.size}")
+                } else if(updates!=null && seeUpdates!=null && Policies.following.any(Policies::active)){
+                    val checking by updates.isChecking.collectAsStateWithLifecycle()
+                    TextButton(onClick={if(!checking) updates.refresh();seeUpdates()}){
+                        Text(if(checking)"View progress" else "Check tracked apps")
+                    }
                 }
             }
             if(selecting) Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -168,7 +174,15 @@ fun AppsScreen(
                                 }
                             }
                             if(title !in collapsed)items(group,key={"${title.length}:$title:${it.packageName}"}){app->
-                            TvInstalledItem(app,onIgnore={Policies.track(setOf(it),app.ignored)},
+                            val tags=index[app.packageName]?.get("Update status").orEmpty()
+                            val status=when{
+                                "Update available" in tags->"Update ready"
+                                "Review required" in tags->"Other release"
+                                "Failed check" in tags->"Check incomplete"
+                                "Changed rebuild" in tags->"Rebuild"
+                                else->""
+                            }
+                            TvInstalledItem(app,status=status,onIgnore={Policies.track(setOf(it),app.ignored)},
                                 onOpenInfo={context.openAppInfo(it)},onFindUpdates=onFindUpdates,
                                 selected=if(selecting)app.packageName in selected else null,onSelect={toggle(app.packageName)},onManage={detail=app.packageName})
                             }

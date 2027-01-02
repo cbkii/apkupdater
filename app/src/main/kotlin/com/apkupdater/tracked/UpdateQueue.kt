@@ -146,8 +146,8 @@ class UpdateQueue(
             val match=updated.items.firstOrNull {it.sourceKey==offer.sourceKey && it.actionable &&
                 !store.skipped(it) && Policies.rank(it)!=Int.MAX_VALUE}
                 ?:throw ImportError(updated.problems.firstOrNull()?:"Release unavailable. Check the source.")
-            if(match.variantId!=offer.variantId || match.revision!=offer.revision && (match.code<=offer.code || match.cert!=offer.cert))
-                throw Manual("Replacement changed. Select the new file in Details.")
+            if(match.variantId!=offer.variantId || match.revision!=offer.revision || match.cert!=offer.cert || match.code!=offer.code || match.version!=offer.version)
+                throw Manual("File changed. Check this app and choose the release again.")
             return original.copy(versionCode=match.code,version=match.version,reviewOffer=match)
         }
         val current=if(force)fresh() else original

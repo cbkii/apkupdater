@@ -80,12 +80,19 @@ fun Tracked.installedSigner(pkg:String):String=runCatching {
     app.packageManager.getPackageInfo(pkg,flags).signer()
 }.getOrDefault("")
 
+internal fun Tracked.cachedReview(o:Offer):File? {
+    if(!Tracked.hex64.matches(o.revision) || o.bytes<=0)return null
+    return File(app.cacheDir,"reviewed/verified-${o.revision}.apk").takeIf{
+        it.isFile && it.length()==o.bytes && System.currentTimeMillis()-it.lastModified()<=86_400_000L
+    }
+}
+
 fun Tracked.review(o:Offer,progress:(Long)->Unit):Review {
     val folder=File(app.cacheDir,"reviewed").apply { mkdirs() }
     folder.listFiles()?.filter { System.currentTimeMillis()-it.lastModified()>86_400_000 }?.forEach { it.delete() }
     check(canSend(o))
     val cached=File(folder,"verified-"+o.revision+".apk").takeIf{Tracked.hex64.matches(o.revision)}
-    if(cached!=null && cached.isFile && cached.length()==o.bytes && fileHash(cached)==o.revision){
+    if(cached!=null && cachedReview(o)!=null && fileHash(cached)==o.revision){
         return verify(o,cached,o.revision)
     }
     val file=File.createTempFile("candidate-",".apk",folder)

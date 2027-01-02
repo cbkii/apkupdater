@@ -2,6 +2,7 @@ package com.apkupdater.ui.component
 
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -78,6 +79,7 @@ fun UpdateCardHeader(
 	installedFrom: String,
 	chipRightFocus: FocusRequester?,
 	modifier: Modifier = Modifier,
+	origin: String? = null,
 	trailing: (@Composable RowScope.() -> Unit)? = null
 ) {
 	// Read once, unconditionally — koinInject<Prefs>() is @Composable and must not be called behind a
@@ -129,7 +131,15 @@ fun UpdateCardHeader(
 				)
 				ReleaseTypeChip(releaseType)
 			}
-			Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+			if (origin != null) {
+				val label = listOfNotNull(origin, fileSize.takeIf { it > 0 }?.let(::formatBytes))
+					.joinToString(" · ")
+				Text(label, style = MaterialTheme.typography.bodyMedium,
+					color = if (onSourceClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+					modifier = Modifier.padding(top = 4.dp).then(
+						if (onSourceClick != null) Modifier.clickable(onClick = onSourceClick) else Modifier
+					))
+			} else Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
 				val chipModifier = if (chipRightFocus != null) {
 					Modifier.focusProperties { right = chipRightFocus }
 				} else {

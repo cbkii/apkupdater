@@ -31,21 +31,25 @@ import kotlinx.coroutines.withContext
     if(s.isNotBlank())Text(s,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
 }
 @Composable fun FileSummary(r:Review){
-    Text(r.offer.pkg,style=MaterialTheme.typography.titleMedium)
+    val pm=LocalContext.current.packageManager
+    val name=remember(r.offer.pkg){runCatching{pm.getApplicationLabel(pm.getApplicationInfo(r.offer.pkg,0)).toString()}.getOrDefault(r.offer.pkg)}
+    Text(name,style=MaterialTheme.typography.titleLarge)
     Text(r.version.ifBlank{r.offer.version},style=MaterialTheme.typography.headlineSmall)
     Note(listOf(r.offer.sourceTitle,r.offer.displayEdition).distinctBy{it.lowercase()}.joinToString(" · "))
-    Text(r.report,style=MaterialTheme.typography.titleSmall)
+
     val high=r.result.severity==Severity.HIGH
     Surface(color=if(high)MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,shape=MaterialTheme.shapes.medium){
         Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Text(r.result.severity.title+" · "+r.result.prediction,style=MaterialTheme.typography.titleSmall)
-            r.result.findings.sortedByDescending{it.severity}.forEach{Text(it.text,style=MaterialTheme.typography.bodyMedium)}
+            r.result.findings.filter{it.severity!=Severity.INFO}.sortedByDescending{it.severity}.distinctBy{it.text}.forEach{
+                Text(it.text,style=MaterialTheme.typography.bodyMedium)
+            }
         }
     }
 }
 @Composable fun PermissionChanges(added:List<String>,removed:List<String>){
     val pm=LocalContext.current.packageManager
-    Section("${added.size} permissions added · ${removed.size} removed"){
+    Section("Permissions · ${added.size} added · ${removed.size} removed"){
         for((mark,keys) in listOf("+" to added,"−" to removed))for(key in keys){
             val description=remember(key){runCatching{pm.getPermissionInfo(key,0).loadLabel(pm).toString()}.getOrDefault(key)}
             Text("$mark $description",style=MaterialTheme.typography.bodyMedium)
@@ -56,6 +60,9 @@ import kotlinx.coroutines.withContext
 @Composable fun FileEvidence(r:Review){
     if(!r.bundle && r.result.handoff)PermissionChanges(r.added,r.removed)
     Section("Signing & technical evidence"){
+        Note(r.offer.pkg)
+        Note(r.report)
+        r.result.findings.filter{it.severity==Severity.INFO}.forEach{Note(it.text)}
         Note(r.components)
         Note("Signature schemes · "+r.schemes.ifEmpty{"See split checks"})
         if(r.cert.isNotBlank())Note("Certificate SHA-256\n"+r.cert)
@@ -65,7 +72,7 @@ import kotlinx.coroutines.withContext
 }
 private fun Offer.verdict(cert:String)=when{
     this.cert==PUBLIC_TEST->"High risk · Public test key"
-    this.cert.isNotEmpty() && cert.isNotEmpty() && this.cert!=cert->"High risk · Different signer. Android may reject the update."
+    this.cert.isNotEmpty() && cert.isNotEmpty() && this.cert!=cert->"High risk · Different signing certificate. Android may reject this update."
     verification.endsWith(" review")->"Caution · "+verification.removeSuffix(" review")
     this.cert.isNotEmpty() && this.cert==cert->"Matching signer"
     else->"Not verified"
@@ -119,7 +126,7 @@ private fun Offer.verdict(cert:String)=when{
 }
 }
 @Composable fun Releases(store:Tracked,pkg:String,rows:List<Offer>,busy:Boolean,
-    download:(Offer)->Unit,pick:(Offer,Boolean)->Unit,skip:(Offer)->Unit,change:(Rule)->Unit){
+    download:(Offer)->Unit,pick:(Offer,Boolean)->Unit,skip:(Offer)->Unit,change:(Rule)->Unit,only:String?=null){
     val pm=store.app.packageManager
     val app=remember(pkg){pm.getPackageInfo(pkg,PackageManager.GET_PERMISSIONS)}
     val permissions=app.requestedPermissions.orEmpty().toSet()
@@ -135,8 +142,7 @@ private fun Offer.verdict(cert:String)=when{
         if(result==ResultKind.Upgrade && o !in eligible)ResultKind.Alternative else result
     }
     val baseline=rows.firstOrNull{states[it]==ResultKind.Installed}
-    if(installed!=null && rows.none{states[it]==ResultKind.Upgrade && !store.skipped(it)})
-        Text("No automatic upgrade. You can still choose a different release below.",style=MaterialTheme.typography.titleSmall)
+
     var chosen by remember(pkg,rows){mutableStateOf(emptySet<String>())}
     val selected=rows.filter{it.key in chosen}
     var comparing by remember{mutableStateOf(false)}
@@ -155,8 +161,9 @@ private fun Offer.verdict(cert:String)=when{
             }
         }
     }
-    rows.forEach{o->key(o.key){
+    rows.filter{only==null || it.key==only}.forEach{o->key(o.key){
         val skipped=store.skipped(o)
+        val downloaded by produceState(false,o.key){value=withContext(Dispatchers.IO){store.cachedReview(o)!=null}}
         val checked=o.key in chosen
         val preferred=rule.preferredVariant==o.variantId || rule.preferredVariant.isEmpty() && Policies.rank(o)<0 && (installed?.variant.isNullOrBlank() || installed?.variant==o.variantId)
         val status=states.getValue(o)
@@ -164,14 +171,22 @@ private fun Offer.verdict(cert:String)=when{
             Column(Modifier.padding(horizontal=12.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Column(Modifier.weight(1f)){
-                        Text(listOfNotNull(if(skipped)"Skipped" else null,if(preferred)"Preferred" else null,status.name).joinToString(" · "),
+                        Text(listOfNotNull(if(skipped)"Skipped" else null,if(preferred)"Preferred" else null,when(status){
+                            ResultKind.Alternative->"Other release"
+                            ResultKind.Upgrade->"Update available"
+                            ResultKind.Downgrade->"Older version"
+                            ResultKind.Rebuild->"Same version"
+                            else->status.name
+                        }).joinToString(" · "),
                             style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
                         Text(o.version.ifBlank{"Version unknown"},style=MaterialTheme.typography.titleLarge)
                     }
                     Row(verticalAlignment=Alignment.CenterVertically){
+                        if(only==null){
                         if(checked)TextButton(onClick={comparing=true}){Text("Compare ${chosen.size}")}
                         else if(o!=baseline)Text("Select",style=MaterialTheme.typography.labelSmall)
                         if(o!=baseline)Checkbox(checked,{chosen=if(it)chosen+o.key else chosen-o.key})
+                        }
                     }
                     var menu by remember{mutableStateOf(false)}
                     Box {
@@ -213,12 +228,12 @@ private fun Offer.verdict(cert:String)=when{
                         }
                     }
                 }
-                installed?.let{otherReason(o,it,status)}?.takeIf{it!=o.issue}?.let{Note(it)}
+                installed?.let{otherReason(o,it,status)}?.takeIf{it!=o.issue && !it.startsWith("Different signer") && status!=ResultKind.Rebuild}?.let{Note(it)}
                 if(!o.displayEdition.equals(o.sourceTitle,true))Text(o.displayEdition,style=MaterialTheme.typography.titleSmall)
                 Text(listOf(o.channel?.original.orEmpty(),o.sourceTitle).filter{it.isNotBlank()}.distinct().joinToString(" via "),style=MaterialTheme.typography.bodyMedium)
                 Note(o.releaseDetails)
                 o.listing?.let { info->
-                    if(info.credit.isNotBlank())Note("Mod credit · "+info.credit)
+                    if(info.credit.isNotBlank() && only==null)Note("Modified by "+info.credit)
                 }
                 if(o.issue.contains("Different edition"))Note("This edition differs from the installed one. Download to check signing and compatibility.")
                 val verdict=o.verdict(cert)
@@ -229,11 +244,15 @@ private fun Offer.verdict(cert:String)=when{
                 Row(verticalAlignment=Alignment.CenterVertically){
                     if(status!=ResultKind.Installed && o.issue!="Installed file" && !skipped && o.stage!="mismatch")
                         Button(enabled=!busy && store.canSend(o),onClick={download(o)}){
-                            Text(if(o.actionable || o.stage=="alternative" || o.issue.contains("Different edition"))"Download" else "Retry download")
+                            Text(when{
+                                downloaded->"View downloaded APK"
+                                o.actionable || o.stage=="alternative" || o.issue.contains("Different edition")->"Download APK"
+                                else->"Retry download"
+                            })
                         }
                     Link(if(o.post.isNotBlank())"Post" else "Source",o.post.ifBlank{o.origin})
                 }
-                Section("What changed"){
+                if(only==null)Section("What changed"){
                     o.listing?.let { info->
                         if(info.claims.isNotEmpty()){
                             Text("Advertised by RockMods",style=MaterialTheme.typography.labelLarge)

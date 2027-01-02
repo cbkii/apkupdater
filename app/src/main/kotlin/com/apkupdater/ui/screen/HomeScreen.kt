@@ -1,6 +1,11 @@
 package com.apkupdater.ui.screen
 
 import android.text.format.DateUtils
+import androidx.compose.material3.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.apkupdater.tracked.Policies
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -111,6 +116,7 @@ fun HomeScreen(
 	updatesViewModel: UpdatesViewModel,
 	searchViewModel: SearchViewModel,
 	onOpenUpdates: () -> Unit,
+    onApps: () -> Unit,
 	onSchedule: () -> Unit,
     onOpenSourcesSettings: () -> Unit
 ) = Column {
@@ -161,7 +167,7 @@ fun HomeScreen(
 					onOpenUpdates()
 				},
 				onSchedule = onSchedule,
-                onOpenUpdates = onOpenUpdates
+                onOpenUpdates = onOpenUpdates, onApps=onApps, onSettings=onOpenSourcesSettings
 			)
 		}
 	}
@@ -237,71 +243,89 @@ fun HomeMoreAction(
 	}
 }
 
-/**
- * Under the big button: when the last check ran and how many updates wait — or that a check is
- * running — as a link to the Updates tab, where the list is. Nothing before the first check.
- *
- * The count is the list's, live, not the one the check found: install two of three and it says
- * one. The time is the device's own short format, with the date once it is not today; a check of
- * one source names it, so "nothing waiting" is not read as a claim about all of them.
- */
 @Composable
-private fun LastCheckLine(viewModel: UpdatesViewModel, onOpenUpdates: () -> Unit) {
-	val checking by viewModel.isChecking.collectAsStateWithLifecycle()
-	val lastCheck by viewModel.lastCheck.collectAsStateWithLifecycle()
-	val state by viewModel.state().collectAsStateWithLifecycle()
-	val failures by viewModel.failures.collectAsStateWithLifecycle()
-    com.apkupdater.tracked.Policies.epoch.collectAsStateWithLifecycle().value
-    val check = lastCheck
-	val text = when {
-		checking -> stringResource(R.string.home_checking)
-		check != null -> {
-			val time = DateUtils.formatSameDayTime(
-				check.at, System.currentTimeMillis(), DateFormat.SHORT, DateFormat.SHORT
-			).toString()
-			val at = check.only?.let { "$time (${it.name})" } ?: time
-			// Installed apps only, like the badge: a watched app's new version is not an update.
-			val waiting = com.apkupdater.tracked.Policies.pending(state.updates()).size
-			if (waiting > 0) stringResource(R.string.home_last_check, at, waiting)
-			else stringResource(R.string.home_last_check_none, at)
-		}
-		else -> if(failures.isEmpty())return else "Check incomplete"
-	}
-	val interaction = remember { MutableInteractionSource() }
-	val focused by interaction.collectIsFocusedAsState()
-	Text(
-		if(!checking && failures.isNotEmpty())
-            "$text · Retry " + failures.take(2).joinToString() + (if(failures.size>2)" +${failures.size-2}" else "") + " ›"
-        else "$text ›",
-		style = MaterialTheme.typography.bodyMedium,
-		color = MaterialTheme.colorScheme.primary,
-		textAlign = TextAlign.Center,
-		modifier = Modifier
-			.padding(top = 4.dp)
-			.tvFocusFrame(focused, RoundedCornerShape(8.dp))
-			.clickable(interactionSource = interaction, indication = null, onClick = onOpenUpdates)
-			.padding(horizontal = 10.dp, vertical = 4.dp)
-	)
+private fun CheckSummary(vm:UpdatesViewModel,open:()->Unit) {
+    val last by vm.lastCheck.collectAsStateWithLifecycle()
+    val report by vm.coverage.collectAsStateWithLifecycle()
+    val state by vm.state().collectAsStateWithLifecycle()
+    val count=Policies.pending(state.updates()).size
+    val time=last?.let{ DateUtils.formatSameDayTime(it.at,System.currentTimeMillis(),DateFormat.SHORT,DateFormat.SHORT) }
+    if(time!=null || report!=null || count>0)TextButton(onClick=open){
+        Text(listOfNotNull(time?.let{"Last full check · $it"},report?.description(),if(count>0)"Updates · $count" else null)
+            .joinToString("\n"))
+    }
 }
 
-/**
- * Home's body (3.10.0): the big button checks every source, and under it a tile per enabled
- * source checks only that one, in the user's order (⋮ → "Order of sources", which turns this
- * into [SourceOrderEditor]). Under the tiles, Play's "Switch account" and RuStore's "New device".
- * Under the button, [LastCheckLine] says when the last check ran and how much it left to do.
- *
- * It was the Updates tab's start screen from build 177 to 180, shown whenever that tab had no
- * list; a check started here now runs in the Updates tab instead.
- *
- * Columns follow the width: two on a phone, up to five on a TV or a tablet, so ten sources fit a
- * phone without scrolling and take two rows on a TV. It is centred when it fits and scrolls when
- * it does not (a phone in landscape).
- *
- * With one source or none the tiles would only repeat the big button, so they are left out.
- * D-pad: the big button has focus first, DOWN enters the tiles, and the grid is plain rows, so
- * the geometric search moves through it the way it looks; DOWN from the last row reaches the
- * actions under it.
- */
+@Composable
+private fun HomeRow(icon:ImageVector,title:String,description:String,open:()->Unit){
+    Surface(onClick=open,modifier=Modifier.fillMaxWidth(),color=MaterialTheme.colorScheme.surfaceContainer){
+        Row(Modifier.padding(16.dp),horizontalArrangement=Arrangement.spacedBy(14.dp),verticalAlignment=Alignment.CenterVertically){
+            Icon(icon,null,tint=MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f)){
+                Text(title,style=MaterialTheme.typography.titleMedium)
+                Text(description,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.Outlined.ChevronRight,null)
+        }
+    }
+}
+
+@Composable
+private fun EverydayHome(vm:UpdatesViewModel,check:()->Unit,apps:()->Unit,results:()->Unit,settings:()->Unit,noSources:Boolean,pull:Float){
+    val working by vm.isChecking.collectAsStateWithLifecycle()
+    val state by vm.state().collectAsStateWithLifecycle()
+    val report by vm.coverage.collectAsStateWithLifecycle()
+    val time by vm.lastCheck.collectAsStateWithLifecycle()
+    val watched by vm.watched.collectAsStateWithLifecycle()
+    val tracking=Policies.following
+    val n=tracking.count { Policies.active(it) }
+    val start=n==0 && watched.isEmpty()
+    val waiting=Policies.pending(state.updates()).size
+    val last=time?.let{ DateUtils.formatSameDayTime(it.at,System.currentTimeMillis(),DateFormat.SHORT,DateFormat.SHORT) }
+    val scheme=MaterialTheme.colorScheme
+    val headline=when{
+        working->"Checking for updates"
+        start->if(tracking.isEmpty())"Which apps do you use?" else "Checks are paused"
+        noSources->"Choose a source"
+        waiting>0->if(waiting==1)"1 update available" else "$waiting updates available"
+        report?.complete==true->"No updates waiting"
+        report?.description()!=null->"More to check"
+        else->"Find new versions"
+    }
+    val note=when{
+        working->"You can follow progress in Updates."
+        start->"Choose which apps to check. You can change this anytime."
+        noSources->"Enable the places you want to check for updates."
+        else->report?.description() ?: if(waiting>0)"See which versions match your choices." else
+            "Use the sources you chose. You decide what to install."
+    }
+    Surface(Modifier.fillMaxWidth().padding(vertical=12.dp),shape=RoundedCornerShape(26.dp),
+        color=scheme.primaryContainer,contentColor=scheme.onPrimaryContainer){
+        Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                Text(headline,Modifier.weight(1f),style=MaterialTheme.typography.headlineMedium)
+                Icon(if(start)Icons.Outlined.Apps else Icons.Outlined.Sync,null,Modifier.size(52.dp).graphicsLayer{rotationZ=pull*180})
+            }
+            Text(note,style=MaterialTheme.typography.bodyLarge)
+            if(last!=null)Text("Last full check · $last",style=MaterialTheme.typography.labelMedium)
+            Button(onClick=when{working->results;start->apps;noSources->settings;else->check},
+                modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){
+                Text(when{working->"View progress";start->"Choose apps";noSources->"Choose sources"
+                    pull>=1f->"Release to check";else->"Check for updates"})
+            }
+            if(waiting>0 && !working) OutlinedButton(onClick=results,modifier=Modifier.fillMaxWidth()){Text("View updates ($waiting)")}
+        }
+    }
+    Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp)){
+        Column {
+            HomeRow(Icons.Outlined.Apps, if(n==1)"1 app tracked" else "$n apps tracked","Change which apps to check",apps)
+            HorizontalDivider()
+            HomeRow(Icons.Outlined.Settings,"Update sources","Choose sources and manage your server",settings)
+        }
+    }
+}
+
+// Source-specific actions remain in the same responsive grid. TV keeps the grid open.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StartScreen(
@@ -310,7 +334,9 @@ fun StartScreen(
 	onCheck: () -> Unit,
 	onCheckOnly: (Source) -> Unit,
     onSchedule: () -> Unit,
-	onOpenUpdates: () -> Unit
+	onOpenUpdates: () -> Unit,
+    onApps: () -> Unit,
+    onSettings: () -> Unit
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
 	val editing = viewModel.editingOrder.collectAsStateWithLifecycle().value && sources.size > 1
 	val isTv = LocalContext.current.isAndroidTv()
@@ -360,14 +386,23 @@ fun StartScreen(
 					.fillMaxWidth()
 					.heightIn(min = screenHeight)
 					.padding(Design.ScreenPadding),
-				verticalArrangement = Arrangement.Center,
+				verticalArrangement = if(isTv) Arrangement.Center else Arrangement.Top,
 				horizontalAlignment = Alignment.CenterHorizontally
 			) {
 				if (editing) {
 					SourceOrderEditor(viewModel, sources)
 				} else {
+					var expanded by rememberSaveable{mutableStateOf(false)}
+                    if(!isTv){
+                        EverydayHome(viewModel,onCheck,onApps,onOpenUpdates,onSettings,sources.isEmpty(),rawPull)
+                        TextButton(onClick={expanded=!expanded},modifier=Modifier.fillMaxWidth()){
+                            Text(if(expanded)"Hide individual sources" else "Check one source")
+                            Icon(if(expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,null)
+                        }
+                    }
 					val baseShiftPx = with(density) { (smoothPull * 28f).dp.toPx() }
-					BigCheckButton(
+					if(isTv){
+                    BigCheckButton(
 						contentDescription = stringResource(R.string.refresh_updates),
 						onCheck = onCheck,
 						pullProgress = rawPull,
@@ -389,9 +424,10 @@ fun StartScreen(
 							color = promptColor,
 							textAlign = TextAlign.Center
 						)
-						LastCheckLine(viewModel, onOpenUpdates)
+						CheckSummary(viewModel,onOpenUpdates)
+                    }
 					}
-					if (sources.size > 1) {
+					if (sources.isNotEmpty() && (isTv || expanded)) {
 						Spacer(Modifier.height(6.dp))
 						Text(
 							stringResource(R.string.check_prompt_hint),
@@ -451,7 +487,7 @@ fun StartScreen(
 									if (source == PlaySource) {
 										SourceActionChip(
 											source.resourceId,
-											stringResource(R.string.play_switch_account_short),
+											"Switch Play account",
 											onClick = { viewModel.switchPlayAccount() }
 										)
 									} else {

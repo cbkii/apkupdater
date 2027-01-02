@@ -43,6 +43,18 @@ data class ReleaseRule(
         if(filters.isNotEmpty())"${filters.size} filters" else null).filterNotNull().joinToString(" · ")
 }
 
+internal fun ReleaseRule.friendly():String {
+    val channelName=when(channel){"Installed"->"My current edition";"Custom"->custom;else->channel}
+    val summary=mutableListOf(if(strategy=="Latest compatible")"Latest for ${channelName.replaceFirstChar { it.lowercase() }}" else "$channelName · $strategy")
+    if(channel=="Installed" && strategy=="Latest compatible")summary[0]="Latest for my edition"
+    if(days>0)summary+="Wait $days days"
+    if(deferUntil>System.currentTimeMillis()/1000)summary+="Deferred"
+    if(strategy=="Exact version")summary+=pin
+    if(branch.isNotEmpty())summary+="Branch $branch"
+    if(filters.isNotEmpty() || minimum.isNotEmpty() || maximum.isNotEmpty())summary+="Filters on"
+    return summary.joinToString(" · ")
+}
+
 data class ReleaseMeta(val version:String="",val title:String="",val tag:String="",val notes:String="",
     val file:String="",val edition:String="",val abi:String="",val flavour:String="",val published:Long=0,
     val updated:Long=0,val latest:Boolean=false,val preview:Boolean=false,val code:Long=0,val blocked:String="",

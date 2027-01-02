@@ -506,7 +506,8 @@ fun TvInstalledItem(
     onFindUpdates:(AppInstalled)->Unit={},
     selected:Boolean?=null,
     onSelect:()->Unit={},
-    onManage:()->Unit={onOpenInfo(app.packageName)}
+    onManage:()->Unit={onOpenInfo(app.packageName)},
+    status:String=""
 ) = TvFocusCard(Modifier) {
     Row(Modifier.fillMaxWidth().background(when{
         selected==true->MaterialTheme.colorScheme.secondaryContainer
@@ -517,21 +518,30 @@ fun TvInstalledItem(
         Box(Modifier.weight(1f).clickable {
             if(selected!=null)onSelect() else onManage()
         }){
-            TvCommonItem(app.packageName,app.name,app.version+when{
-                app.disabled->" · Disabled"
-                app.ignored->""
-                !Policies.active(app.packageName)->" · Paused"
-                Policies.book.behaviourFor(app.packageName)!="Update All"->" · "+Policies.book.behaviourFor(app.packageName)
-                else->""
-            },
-                installer=app.installedFrom.ifEmpty {installerLabel(app.installer)})
+            Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(12.dp)){
+            LoadingImageApp(app.packageName,Modifier.size(44.dp),padding=1.dp)
+            Column(Modifier.weight(1f)){
+                Text(app.name,style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                val state=when {
+                    app.ignored -> ""
+                    !Policies.active(app.packageName) -> "Paused"
+                    status.isNotBlank()->status
+                    Policies.book.behaviourFor(app.packageName)=="Monitor"->"Watch only"
+                    Policies.book.behaviourFor(app.packageName)=="Manual"->"Update individually"
+                    else->""
+                }
+                Text(listOf(app.version,if(app.disabled)"Disabled" else "",state).filter{it.isNotBlank()}.joinToString(" · "),
+                    color=if(state=="Update ready")MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+        }
         }
         if(selected==null){
-            com.apkupdater.tracked.SourcesAction(app.packageName,name=app.name)
-            IconButton(onClick={onIgnore(app.packageName)}){
+            TextButton(onClick={onIgnore(app.packageName)}){
                 Icon(if(app.ignored)Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                    if(app.ignored)"Ignored · Track ${app.name}" else "Tracked · Ignore ${app.name}",
-                    tint=if(app.ignored)MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
+                    if(app.ignored)"Track ${app.name}" else "Stop tracking ${app.name}",modifier=Modifier.size(18.dp))
+                Text(if(app.ignored)"Track" else "Tracked",modifier=Modifier.padding(start=6.dp))
             }
         }
     }
@@ -787,14 +797,19 @@ fun TvUpdateItem(
 		// focusable on a D-pad and not on a finger — so on a television every compact card
 		// would gain a focus stop over its header with no highlight of its own, while the
 		// chevron in the action row is already the proper, styled control there.
-		val tapToExpand = compact && !LocalContext.current.isAndroidTv()
+		val mobile = !LocalContext.current.isAndroidTv()
+		val tapToExpand = compact && mobile
+		val offer = app.reviewOffer
 		Box(Modifier.fillMaxWidth().then(if (tapToExpand) Modifier.clickable { expanded = !expanded } else Modifier)) {
 			UpdateCardHeader(
 				app.packageName, app.name, app.version, app.oldVersion,
 				uri = app.iconUri.takeIf { it != Uri.EMPTY },
 				source = app.source,
 				onSourceClick = onSourceClick,
-				fileSize = app.link.fileSize,
+				fileSize = offer?.bytes ?: app.link.fileSize,
+				origin = offer?.takeIf { mobile }?.let {
+					listOf(it.sourceTitle, it.displayEdition).filter(String::isNotBlank).distinct().joinToString(" · ")
+				},
 				updateDate = app.updateDate,
 				releaseType = app.releaseType,
 				installedFrom = app.installedFrom,
@@ -802,8 +817,7 @@ fun TvUpdateItem(
 				trailing = headerTrailing
 			)
 		}
-		alternatives?.invoke()
-        val offer=app.reviewOffer
+		if (!mobile) alternatives?.invoke()
         if(offer!=null){
             val warning=when {
                 offer.verification.endsWith(" review")->"Check signing certificate"
@@ -812,9 +826,9 @@ fun TvUpdateItem(
                 else->""
             }
             Column(Modifier.padding(horizontal=14.dp,vertical=2.dp)){
-                Text(listOf(offer.sourceTitle,offer.displayEdition).distinct().joinToString(" · "),
+                if (!mobile) Text(listOf(offer.sourceTitle,offer.displayEdition).distinct().joinToString(" · "),
                     style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                if(offer.listing!=null)Text(offer.releaseDetails,style=MaterialTheme.typography.bodySmall)
+                if(!mobile && offer.listing!=null)Text(offer.releaseDetails,style=MaterialTheme.typography.bodySmall)
                 if(warning.isNotEmpty())Text(warning,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelLarge)
                 if(compact && expanded)Text(if(offer.listing!=null)offer.verification else offer.publication+" · "+offer.verification,style=MaterialTheme.typography.bodySmall)
             }
@@ -860,6 +874,7 @@ fun TvUpdateItem(
                 }
 			}
 		}
+		if (mobile && !app.isInstalling) alternatives?.invoke()
 	}
 }
 

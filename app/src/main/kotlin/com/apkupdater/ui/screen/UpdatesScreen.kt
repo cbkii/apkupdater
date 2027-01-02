@@ -106,6 +106,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.apkupdater.tracked.Policies
+import com.apkupdater.tracked.publisherLabel
+import com.apkupdater.tracked.providerId
+import com.apkupdater.tracked.choice
+import com.apkupdater.tracked.displayEdition
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.AlertDialog
 import com.apkupdater.tracked.provider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.apkupdater.R
@@ -214,7 +221,16 @@ fun UpdatesScreen(
 	val state = viewModel.state().collectAsStateWithLifecycle().value
 	val watched = viewModel.watched.collectAsStateWithLifecycle().value
 	val installedSide: @Composable ColumnScope.() -> Unit = {
-        if(!isTv)com.apkupdater.tracked.OtherReleases(viewModel.isChecking.collectAsStateWithLifecycle().value)
+        val checking by viewModel.isChecking.collectAsStateWithLifecycle()
+        val coverage by viewModel.coverage.collectAsStateWithLifecycle()
+        val explanation=coverage?.description()
+        if(!checking && explanation!=null && !isTv){
+            val retry=viewModel.enabledSources(viewModel.sourceOrder.value).singleOrNull{it.name==coverage?.failed?.singleOrNull()}
+            Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
+                Text(explanation,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+                if(retry!=null)TextButton(onClick={viewModel.refresh(only=retry)}){Text("Retry")}
+            }
+        }
 		state.onLoading {
 			UpdatesScreenLoading()
 		}.onIdle {
@@ -229,7 +245,8 @@ fun UpdatesScreen(
 				skipped = if (showSkipped) it.skipped.filter { u -> !u.watched && Policies.isUpgrade(u) } else emptyList()
 			)
 		}
-	}
+	    if(!isTv)com.apkupdater.tracked.OtherReleases(checking)
+    }
 	val watchedSide: @Composable ColumnScope.() -> Unit = {
 		// The watched side has no Idle or Error of its own: it always has its rows to show, the
 		// apps followed, whether or not a check has been run.
@@ -882,6 +899,9 @@ fun ColumnScope.UpdatesScreenSuccess(
 	// by Dmitry from his own TV, in compact mode, where the whole list fits and so EVERY
 	// focus move is such a remainder.
 	val pullEnabled = !isTv
+    val coverage by viewModel.coverage.collectAsStateWithLifecycle()
+    val selections by viewModel.choices.collectAsStateWithLifecycle()
+    val busy by viewModel.isChecking.collectAsStateWithLifecycle()
 	if (updates.isEmpty() && skipped.isEmpty()) {
 		Box(Modifier.weight(1f).fillMaxWidth().pullRefresh(pullState, enabled = pullEnabled)) {
 			// "All up to date" only when every source was asked. After a check of one source it
@@ -889,7 +909,7 @@ fun ColumnScope.UpdatesScreenSuccess(
 			// the one that was, and the button offers the full check.
 			UpdatesEmpty(
 				title = if (only != null) stringResource(R.string.source_no_updates, only.name)
-					else "No eligible updates",
+					else if(coverage?.complete==true)"No updates waiting" else "No matching updates yet",
 				hint = stringResource(R.string.check_all_prompt),
 				onCheck = onCheck
 			)
@@ -922,12 +942,12 @@ fun ColumnScope.UpdatesScreenSuccess(
                     }
                 }},confirmButton={TextButton(onClick={why=false}){Text("Done")}})
         }
-		val showFab = pendingUpdates.size > 1 && !updates.any { it.isInstalling }
-        if(showFab) androidx.compose.material3.FilledTonalButton(
+		val showFab = pendingUpdates.size > 1 && !updates.any { it.isInstalling } && !busy
+        if(showFab) Button(
             modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp),
             onClick={
                 if(isTv) refreshFocus?.let { runCatching{it.requestFocus()} }
-                viewModel.installAll(handler,notificationPermission)
+                viewModel.installAll(handler,notificationPermission,pendingUpdates)
             }
         ){Text(stringResource(R.string.install_all)+" (${pendingUpdates.size})")}
         val gridPadding=PaddingValues(8.dp)
@@ -938,12 +958,25 @@ fun ColumnScope.UpdatesScreenSuccess(
             val rows = choices.flatMap { (pkg,cards) ->
                 val visible = cards.sortedBy { if (it.isInstalling) -1 else if (it.id in skippedIds) Int.MAX_VALUE
                     else Policies.sources(pkg).indexOf(it.reviewOffer?.provider ?: it.source.name).let { index -> if(index<0) Int.MAX_VALUE-1 else index } }
-                val first=cards.firstOrNull{it.isInstalling} ?: Policies.recommend(cards.filterNot{it.id in skippedIds}) ?: visible.first()
+                val first=cards.firstOrNull{it.isInstalling} ?: viewModel.recommended(cards.filterNot{it.id in skippedIds}) ?: visible.first()
                 listOf(first to visible)
             }
             TvEqualRows(rows, itemKey = { it.first.packageName }, contentPadding = gridPadding) { (primary, options), cardModifier ->
-                    var selected by remember(primary.id) { mutableStateOf(primary.id) }
-                    val update = options.firstOrNull { it.id==selected } ?: primary
+                    val update = primary
+                    val pkg=primary.packageName
+                    val wanted=selections[pkg]
+                    val selectedOnce=wanted?.sameInstallation(update)==true
+                    val changed=selectedOnce && wanted!=update.choice() && !update.isInstalling
+                    if(changed){
+                        androidx.compose.material3.Card(modifier=cardModifier){
+                            Column(Modifier.padding(16.dp)){
+                                Text(update.name,style=MaterialTheme.typography.titleMedium)
+                                Text("Your chosen release is no longer available. This app has been left out of Update All.")
+                                TextButton(onClick={viewModel.clearChoice(pkg)}){Text("Show current choices")}
+                            }
+                        }
+                        return@TvEqualRows
+                    }
 					val isSkipped = update.id in skippedIds
 					TvUpdateItem(
 						update,
@@ -954,7 +987,8 @@ fun ColumnScope.UpdatesScreenSuccess(
 							// builds as another row: the focused button is disposed and the D-pad
 							// falls to the bottom bar (build 137). The top bar is always there.
 							if (isTv) refreshFocus?.let { runCatching { it.requestFocus() } }
-							viewModel.ignoreVersion(update.id, skip = !isSkipped)
+							viewModel.clearChoice(pkg)
+                            viewModel.ignoreVersion(update.id, skip = !isSkipped)
 						},
 						onOpen = { packageName ->
 							context.launchIntentFor(packageName)?.let {
@@ -968,19 +1002,16 @@ fun ColumnScope.UpdatesScreenSuccess(
 						onOpenAppInfo = { context.openAppInfo(update.packageName) },
 						onUninstall = { context.uninstallApp(update.packageName) },
 						firstItemFocus = if (isTv && update.id == firstId) firstItemFocus else null,
-						alternatives = if (options.size==1) null else { {
+						alternatives = if (!selectedOnce && options.size==1) null else { {
                             var open by remember { mutableStateOf(false) }
-                            Box {
-                                TextButton(onClick={open=true}){Text("Choose release · ${options.size}")}
-                                DropdownMenu(open,{open=false}) {
-                                    options.forEach { option ->
-                                        DropdownMenuItem(text={Text((option.reviewOffer?.sourceTitle ?: option.source.name)+" · "+option.version+if(option.id in skippedIds)" · skipped" else "")},
-                                            onClick={selected=option.id;open=false})
-                                    }
-                                }
+                            val next=options.firstOrNull{it.id!=update.id && it.id !in skippedIds}
+                            Column(Modifier.padding(horizontal=12.dp)){
+                                if(selectedOnce)Text("Selected for this update only",style=MaterialTheme.typography.labelLarge)
+                                if(next!=null)Text("Also available · ${next.version} from ${next.publisherLabel()}",style=MaterialTheme.typography.bodyMedium)
+                                TextButton(onClick={open=true},enabled=!update.isInstalling){Text("Choose version")}
                             }
+                            if(open)ReleaseChoices(viewModel,options,update,skippedIds,selectedOnce){open=false}
                         } },
-                        skipped = isSkipped
 					)
 			}
 			if (pullEnabled) PullRefreshIndicator(
@@ -990,4 +1021,39 @@ fun ColumnScope.UpdatesScreenSuccess(
 			)
 		}
 	}
+}
+
+
+@Composable
+private fun ReleaseChoices(vm:UpdatesViewModel, options:List<AppUpdate>, selected:AppUpdate,
+                           skipped:Set<Int>, once:Boolean, close:()->Unit) {
+    val pkg=selected.packageName
+    AlertDialog(onDismissRequest=close,title={Text("Choose version · "+selected.name)},
+        confirmButton={TextButton(onClick=close){Text("Done")}},
+        text={
+            androidx.compose.foundation.lazy.LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp)){
+                item{
+                    Text("Installed · "+selected.oldVersion)
+                    Text("Use once also changes Update All. Prefer checks this source first next time. Your other sources stay available.",
+                        style=MaterialTheme.typography.bodyMedium)
+                    if(once)TextButton(onClick={vm.clearChoice(pkg);close()}){Text("Use my usual choice")}
+                }
+                items(options.size){i->
+                    val o=options[i]
+                    val size=o.reviewOffer?.bytes ?: o.link.fileSize
+                    androidx.compose.material3.HorizontalDivider()
+                    Text(o.version+(if(o.id==selected.id)" · Selected" else ""),style=MaterialTheme.typography.titleMedium,modifier=Modifier.padding(top=10.dp))
+                    Text(listOfNotNull(o.publisherLabel(),o.reviewOffer?.displayEdition,size.takeIf{it>0}?.let{formatBytes(it)})
+                        .distinct().joinToString(" · "))
+                    if(o.id in skipped)TextButton(onClick={vm.ignoreVersion(o.id,false);close()}){Text("Undo skip")}
+                    else if(!o.isInstalled){
+                        if(!vm.isBatchInstallable(o))Text("Update individually",color=MaterialTheme.colorScheme.primary)
+                        if(o.id!=selected.id)OutlinedButton(onClick={vm.chooseOnce(o);close()}){Text("Use once")}
+                        if(Policies.book.apps[pkg]?.preferredSource!=o.providerId())
+                            TextButton(onClick={vm.prefer(o);close()}){Text("Prefer "+o.publisherLabel())}
+                        else Text("Preferred source",style=MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        })
 }

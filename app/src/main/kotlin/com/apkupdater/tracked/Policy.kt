@@ -44,6 +44,8 @@ data class Book(val schema:Int=2, val groups:Map<String,Group> = emptyMap(),
             groups=groups.mapValues{it.value.copy(rule=it.value.rule.convert())},apps=apps.mapValues{it.value.convert()})
     }
     fun rules(pkg:String)=groups.values.filter {pkg in it.packages}.map {it.rule}+listOfNotNull(apps[pkg])
+    fun preferredProvider(pkg:String)=rules(pkg).lastOrNull{it.preferredSource.isNotBlank()}?.preferredSource
+    fun preferredEdition(pkg:String)=rules(pkg).lastOrNull{it.preferredVariant.isNotBlank()}?.preferredVariant
     fun priority(pkg:String):List<String> {
         val chain=rules(pkg)
         val manual=chain.asReversed().flatMap { Channels.expand(it.order) }
@@ -277,7 +279,7 @@ object Policies {
         baselines[pkg]=b
     }
     fun configured(pkg:String):List<String>{
-        val preferred=book.rules(pkg).lastOrNull{it.preferredSource.isNotEmpty()}?.preferredSource
+        val preferred=book.preferredProvider(pkg)
         return book.sources(pkg,pkg in managed).filter{it in switches}.sortedBy{it!=preferred}
     }
     fun sources(pkg:String)=if(!active(pkg)) emptyList() else configured(pkg)
@@ -299,10 +301,10 @@ object Policies {
         require(allowed.all { it.packageName==pkg })
         val order=book.priority(pkg)
         return allowed.minWithOrNull(compareByDescending<AppUpdate>{u->
-            u.reviewOffer?.let {o->book.rules(pkg).any {it.preferredVariant==o.variantId}}==true
+            u.reviewOffer?.let {o->book.preferredEdition(pkg)==o.variantId}==true
         }.thenBy {
             val provider=it.reviewOffer?.provider ?: it.source.name
-            if(book.rules(pkg).any{rule->rule.preferredSource==provider}) -2
+            if(book.preferredProvider(pkg)==provider) -2
             else if(it.reviewOffer?.let(::rank)==-1)-1 else order.indexOf(provider)
                 .takeIf{index->index>=0} ?: Int.MAX_VALUE
         }.thenByDescending{it.reviewOffer?.learned==true || it.installedFrom==it.source.name}
@@ -375,7 +377,7 @@ object Policies {
         if(pos<0)return Int.MAX_VALUE
         if(o.code>0 && chain.any{it.blocksVariant(o.variantId)})return Int.MAX_VALUE
         if(chain.any {it.ignore.any{key->Channels.choice(key)==o.choice} || it.exclusive.isNotEmpty() && Channels.choice(it.exclusive)!=o.choice})return Int.MAX_VALUE
-        return if(chain.any{it.preferredSource==o.provider}) -2
+        return if(book.preferredProvider(o.pkg)==o.provider) -2
             else if(chain.any {Channels.choice(it.favourite)==o.choice}) -1 else pos
     }
 }

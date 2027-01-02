@@ -15,7 +15,7 @@ import androidx.compose.ui.window.DialogProperties
 @Composable internal fun ReleaseEntry(label:String,enabled:Boolean=true,open:()->Unit){
     OutlinedCard(onClick=open,enabled=enabled,modifier=Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp)){
-            Text("Versions & releases",style=MaterialTheme.typography.titleMedium)
+            Text("Which releases?",style=MaterialTheme.typography.titleMedium)
             Hint(label)
         }
     }
@@ -57,34 +57,56 @@ import androidx.compose.ui.window.DialogProperties
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal=14.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically){
                     NavigateUp(action=dismiss)
-                    Text("Versions & releases",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                    Text("Which releases?",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
                     Button(enabled=changed && valid,onClick={apply(if(own)draft else null,mapping)}){Text(if(nested)"Apply" else "Save")}
                 }
                 Text(target,style=MaterialTheme.typography.titleMedium,maxLines=2)
-                Hint((if(!own)"Inherited · " else "")+draft.summary())
+                Hint((if(!own)"Using defaults · " else "")+draft.friendly())
                 if(!valid)Text("Check the range, channel, release or filter pattern.",color=MaterialTheme.colorScheme.error)
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
                     if(old.isNotBlank())Text("Installed · $old",color=MaterialTheme.colorScheme.primary)
-                    Text("Which updates should appear?",style=MaterialTheme.typography.titleMedium)
-                    Hint("Leave these defaults to follow the edition you have. Download other builds from the app’s release list.")
-                    Choices(trains,draft.channel,"Channel"){edit(draft.copy(channel=it))}
-                    if(draft.channel=="Installed")Hint("Keep the current release channel, including beta if installed.")
+                    val currentTrain=old.track()
+                    val releaseOptions=linkedMapOf("Installed" to if(old.isNotEmpty() && currentTrain!="stable")"Keep my $currentTrain releases" else "Keep my current release type")
+                    if(old.isBlank() || currentTrain!="stable" || draft.channel=="Stable")releaseOptions["Stable"]="Stable releases only"
+                    releaseOptions["Beta"]="Beta releases"
+                    releaseOptions.forEach{(channel,label)->
+                        Surface(onClick={edit(draft.copy(channel=channel))},modifier=Modifier.fillMaxWidth(),
+                            shape=MaterialTheme.shapes.medium,color=if(draft.channel==channel)MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer){
+                            Row(Modifier.padding(horizontal=12.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
+                                RadioButton(draft.channel==channel,null)
+                                Column(Modifier.padding(start=12.dp,top=6.dp,bottom=6.dp)){
+                                    Text(label,style=MaterialTheme.typography.titleSmall)
+                                    val latest=remember(samples,old,draft,channel){
+                                        runCatching{draft.copy(channel=channel).pick(samples,old)}.getOrNull()
+                                    }
+                                    Hint(when{
+                                        latest!=null->"Example from saved releases · "+latest.version
+                                        channel=="Installed"->"Stay on the release type you already use."
+                                        channel=="Stable"->"Wait for a stable version newer than yours."
+                                        else->"Preview versions may be less reliable."
+                                    })
+                                }
+                            }
+                        }
+                    }
+                    if(draft.channel !in releaseOptions)Hint("Custom choice · "+draft.channel)
+                    Hint("Only matching upgrades can enter Update All. Other editions remain separate.")
+                    if(own)TextButton(onClick={own=false;resetMixed=nested && pkg.isBlank();draft=inherited;limits=false;filters=false}){Text("Use inherited settings")}
+                    HorizontalDivider()
+                    TextButton(onClick={advanced=!advanced}){Text(if(advanced)"Hide advanced rules" else "More options · timing, versions and files")}
+                    if(advanced){
+                    Choices(trains,draft.channel,"Release type"){edit(draft.copy(channel=it))}
                     if(draft.channel=="Custom")Field("Channel keyword",draft.custom,40){edit(draft.copy(custom=it))}
-                    if(draft.channel!="Installed")Hint("Channel filters never switch installed editions. Other builds stay manual.")
                     Choices(strategies,draft.strategy,"Version"){edit(draft.copy(strategy=it))}
                     when(draft.strategy){
-                        "Latest compatible"->Hint("Show the newest matching upgrade. Rebuilds and different editions stay manual.")
-                        "Previous release"->Hint("Stay one eligible release behind the latest.")
+                        "Latest compatible"->Hint("Get the latest matching version.")
+                        "Previous release"->Hint("Stay one release behind the latest.")
                         "Exact version"->Field("Version to follow",draft.pin){edit(draft.copy(pin=it))}
                         "Lag"->Choices((1..30).map{it.toString()},draft.lag.toString(),"Releases behind"){edit(draft.copy(lag=it.toInt()))}
-                        "Previous minor"->Hint("Newest compatible release on the line before the newest major.minor.")
-                        "Publisher latest"->Hint("Requires a publisher’s designated release.")
+                        "Previous minor"->Hint("Newest compatible release on the previous minor version.")
+                        "Publisher latest"->Hint("Only a release marked latest by the publisher.")
                     }
-                    if(draft.history())Hint("Requires enough release history from one provider. Missing history gives no recommendation.")
-                    if(own)TextButton(onClick={own=false;resetMixed=nested && pkg.isBlank();draft=inherited;limits=false;filters=false}){Text("Restore inherited defaults")}
-                    HorizontalDivider()
-                    TextButton(onClick={advanced=!advanced}){Text(if(advanced)"Hide advanced rules" else "Advanced rules · timing, versions and files")}
-                    if(advanced){
+                    if(draft.history())Hint("This needs enough release history from one source.")
                     TextButton(onClick={limits=!limits}){Text(if(limits)"Hide version limits" else "Branch, range and timing")}
                     if(limits){
                         Field("Branch prefix · e.g. 2.8",draft.branch){edit(draft.copy(branch=it))}

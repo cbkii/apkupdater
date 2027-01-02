@@ -11,20 +11,28 @@ fun Tracked.ranked(items: List<Offer>) = items.filter {
 }.sortedWith(compareBy<Offer> {
     when {
         skipped(it) -> 6
-        Policies.book.rules(it.pkg).any { r->r.preferredSource==it.provider || r.preferredVariant==it.variantId } -> -1
+        Policies.book.preferredProvider(it.pkg)==it.provider || Policies.book.preferredEdition(it.pkg)==it.variantId -> -1
         it.issue == "Installed file" -> 3
         it.issue.isNotBlank() && !it.recoverable -> 5
         it.hint.startsWith("Lower") -> 4
         it.verification.endsWith(" review") || it.cert==PUBLIC_TEST -> 2
         else -> 0
     }
-}.thenByDescending { o -> Policies.book.rules(o.pkg).any{it.preferredVariant==o.variantId} }
+}.thenByDescending { o -> Policies.book.preferredEdition(o.pkg)==o.variantId }
     .thenBy { Policies.rank(it) }.thenByDescending { it.learned }.thenByDescending { it.code })
 
-fun Tracked.updatesFor(apps: List<AppInstalled>,target:String?=null): List<AppUpdate> {
+fun Tracked.updatesFor(apps: List<AppInstalled>,target:String?=null, incomplete:(String)->Unit={}): List<AppUpdate> {
     // A targeted retry is not a new inventory. Keep other apps' rules and offers.
     val snapshot = if(target==null)refresh(eligible=apps.map { it.packageName }.toSet())
         else if(apps.any { it.packageName==target })refresh(only=target) else return emptyList()
+    if(snapshot.problems.isNotEmpty()){
+        val messages=snapshot.problems
+        incomplete(when{
+            messages.any{it.contains("budget",true) || it.contains("cooldown",true)} ->
+                "Some sources are waiting for their request limit to reset. Earlier results may still appear."
+            else -> "Some sources on ${Policies.serverName} couldn’t be checked. Earlier results may still appear."
+        })
+    }
     return cards(apps,snapshot)
 }
 
@@ -36,17 +44,18 @@ fun Tracked.cards(apps: List<AppInstalled>,snapshot: Snapshot): List<AppUpdate> 
     if (snapshot.problems.isNotEmpty() && (snapshot.items.none { it.actionable }))
         error("Private source unavailable. See Settings → Sources.")
     val inventory = apps.associateBy { it.packageName }
-    return snapshot.items.groupBy { it.pkg }.mapNotNull { (pkg, items) ->
-        val app = inventory[pkg] ?: return@mapNotNull null
-        if(Policies.book.behaviourFor(pkg)=="Monitor")return@mapNotNull null
-        val base=baseline(pkg,items) ?: return@mapNotNull null
+    return snapshot.items.groupBy { it.pkg }.flatMap { (pkg, items) ->
+        val app = inventory[pkg] ?: return@flatMap emptyList()
+        if(Policies.book.behaviourFor(pkg)=="Monitor")return@flatMap emptyList()
+        val base=baseline(pkg,items) ?: return@flatMap emptyList()
         val rules=Policies.book.rules(pkg)
         val eligible=upgrades(items.filter{Policies.rank(it)!=Int.MAX_VALUE},base,rules).filterNot(::skipped)
-        val best=ranked(eligible).firstOrNull() ?: return@mapNotNull null
+        ranked(eligible).distinctBy { it.key }.map { best ->
         AppUpdate(app.name, pkg, best.version.ifBlank { best.label }, base.name,
             best.code, base.code, CustomServerSource, iconUri = app.iconUri,
             whatsNew = "",
             reviewOffer = best, id = ("review:" + best.key).hashCode())
+        }
     }
 }
 

@@ -55,7 +55,7 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
     move:(String,Int)->Unit,toggle:(String,Boolean)->Unit
 ){
     val latest by rememberUpdatedState(move)
-    Text("Check in order  ·  Drag or use arrows",Modifier.padding(vertical=6.dp),style=MaterialTheme.typography.labelLarge)
+
     if(active.isEmpty())Text("No eligible source. Checks are off.",color=MaterialTheme.colorScheme.error)
     order.forEachIndexed {i,name->
         val on=name in active
@@ -168,6 +168,7 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
         runCatching {
             if(enabledStores!=storesAtOpen)Policies.setStores(enabledStores)
             Policies.save(draft)
+            if(pkg!=null && draft.apps[pkg]?.upstream!=original.apps[pkg]?.upstream)Upstreams.pending(pkg)
         }.onSuccess{onClose()}.onFailure{if(enabledStores!=storesAtOpen)Policies.setStores(storesAtOpen);error="Could not save these rules."}
     }
     fun back(){ if(links)links=false else onClose() }
@@ -176,7 +177,7 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=14.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically){
                     NavigateUp(action=::back)
-                    Text(if(links)"Add source" else if(global)"Global sources" else "Update sources",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                    Text(if(links)"Add source" else if(global)"Global sources" else if(pkg!=null)"Update preferences" else "Update sources",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
 
                 }
                 if(bulkPreview)AlertDialog(onDismissRequest={bulkPreview=false},
@@ -198,7 +199,7 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
                 if(pack)PackDialog(draft,targets,{pack=false}){draft=it;pack=false}
                 if(!global){
                     Text(name.ifBlank{pkg.orEmpty()},style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    if(pkg!=null)Text(pkg,style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+
                     if(groups.isNotEmpty())Text("Group · "+groups.keys.joinToString(),style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=TextOverflow.Ellipsis)
                     val ignored=targets.count{Policies.ignored(it)}
                     if(ignored>0) Text(if(pkg!=null)"Ignored · Track in Apps to check" else "$ignored ignored · rules only",
@@ -219,26 +220,43 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
                             LinkedSources(store,pkg,emptyList())
                             return@Column
                         }
-                        val count=remember(revision){store.followed().count{it.pkg==pkg}}
-                        Text("${active.count{it in available}} enabled · "+if(draft.apps[pkg]?.let{it!=it.inheritSources()}==true)"App overrides" else "Inherited settings",
-                            style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.primary)
-                        OutlinedButton(enabled=!edited,onClick={links=!links}){
-                            Text(when(count){0->"Add source";1->"Add source · 1 linked APK";else->"Add source · $count linked APKs"})
-                        }
-                        if(edited)Text("Save or reset before editing links.",style=MaterialTheme.typography.bodySmall)
                     }
                     var versions by remember{mutableStateOf(false)}
                     val common=targets.map{draft.apps[it]?.release}.distinct()
                     val selected=if(global)draft.releases else common.singleOrNull()
-                    ReleaseEntry(if(common.size>1)"Mixed · change selected apps" else selected?.summary()?:"Inherited"){versions=true}
+                    ReleaseEntry(when{
+                        pkg!=null -> draft.releaseFor(pkg).friendly()+if(selected==null)" · From "+draft.releaseOrigin(pkg) else ""
+                        common.size>1 -> "Mixed · change selected apps"
+                        else -> selected?.friendly()?:"Inherited"
+                    }){versions=true}
                     if(versions)ReleaseEditor(if(global)"Global defaults" else name.ifBlank{"${targets.size} selected apps"},
                         selected,if(global)ReleaseRule() else if(pkg!=null)draft.copy(apps=draft.apps-pkg).releaseFor(pkg) else draft.releases,
-                        pkg.orEmpty(),nested=true,dismiss={versions=false}){value,_->
-                            draft=if(global)draft.copy(releases=value?:ReleaseRule()) else draft.withSettings(targets){it.copy(release=value)}
+                        pkg.orEmpty(),rule=pkg?.let{draft.apps[it]?:Rule()},nested=true,dismiss={versions=false}){value,mapping->
+                            draft=if(global)draft.copy(releases=value?:ReleaseRule()) else draft.withSettings(targets){(mapping?:it).copy(release=value)}
                             versions=false
                     }
                     val modes = targets.map{draft.apps[it]?.behaviour ?: inherited}.distinct()
                     val installers = targets.map{draft.apps[it]?.installer ?: inherited}.distinct()
+                    val modeNow=pkg?.let{draft.behaviourFor(it)}
+                    if(pkg!=null){
+                        Text("How to update",style=MaterialTheme.typography.titleMedium,modifier=Modifier.padding(top=10.dp))
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            Column(Modifier.weight(1f)){
+                                Text("Include in Update All")
+                                Text(when(modeNow){
+                                    "Monitor"->"Watch only · downloads off"
+                                    "Pre-download"->"Prepare downloads in advance"
+                                    "Manual"->"Update this app separately"
+                                    else->"Only newer versions of your edition"
+                                },style=MaterialTheme.typography.bodySmall)
+                            }
+                            Switch(modeNow in listOf("Update All","Pre-download"),{
+                                val behaviour=if(it)"Update All" else "Manual"
+                                draft=draft.withSettings(targets){r->r.copy(behaviour=behaviour)}
+                            },modifier=Modifier.semantics{contentDescription="Include in Update All"})
+                        }
+                    }
+                    @Composable fun advancedOptions(){
                     Choices(if(global) behaviours else listOf(inherited)+behaviours,
                         if(global)draft.behaviour else modes.singleOrNull()?:"Mixed","Updates"){mode->
                         draft=if(global)draft.copy(behaviour=mode) else draft.withSettings(targets){it.copy(behaviour=mode)}
@@ -255,6 +273,13 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
                         else->"Use inherited settings."
                     },style=MaterialTheme.typography.bodySmall)
                     if(!global)TextButton(onClick={pack=true}){Text("Source pack · "+if(pkg==null)"Import" else "Import or export")}
+                    }
+                    if(pkg==null)advancedOptions() else {
+                        val default=context.getSharedPreferences("tracked",android.content.Context.MODE_PRIVATE).getString("installer2","Always ask")
+                        Section("More options · "+(draft.installerFor(pkg)?:default)){advancedOptions()}
+                        Text("Where to look",style=MaterialTheme.typography.titleMedium,modifier=Modifier.padding(top=12.dp))
+                        Text("Top choice first. Drag or use the arrows to reorder.",style=MaterialTheme.typography.bodySmall)
+                    }
                     PriorityList(active,order,::reason,partial={s->
                         val n=allowed.count {s in it}
                         if(n in 1 until allowed.size)"$n of ${allowed.size} enabled"
@@ -271,6 +296,15 @@ private val logos=listOf(ApkMirrorSource,GitHubSource,FdroidSource,IzzySource,Ap
                             else->toggle(s,on)
                         }
                     })
+                    if(pkg!=null){
+                        val count=remember(revision){store.followed().count{it.pkg==pkg}}
+                        Text("${active.count{it in available}} enabled · "+if(draft.apps[pkg]?.let{it!=it.inheritSources()}==true)"App overrides" else "Inherited settings",
+                            style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.primary)
+                        OutlinedButton(enabled=!edited,onClick={links=!links}){
+                            Text(when(count){0->"Add source";1->"Add source · 1 linked APK";else->"Add source · $count linked APKs"})
+                        }
+                        if(edited)Text("Save or reset before editing links.",style=MaterialTheme.typography.bodySmall)
+                    }
                 }
 
             }

@@ -1,6 +1,6 @@
 package com.apkupdater.viewmodel
 
-import com.apkupdater.tracked.Policies
+import com.apkupdater.tracked.*
 
 import android.content.Context
 import android.util.Log
@@ -153,6 +153,7 @@ class UpdatesViewModel(
 		val job = refreshJob?.takeIf { it.isActive } ?: return
 		refreshJob = null
 		refreshGeneration.incrementAndGet()
+        _coverage.value=Coverage(runningOnly?.name, emptyList(), null, answered.size, cancelled=true)
 		job.cancel()
 		_isChecking.value = false
 		_refreshProgress.value = null
@@ -177,7 +178,28 @@ class UpdatesViewModel(
 	 */
 	data class LastCheck(val at: Long, val only: Source?)
 
-	private val _failures = MutableStateFlow<List<String>>(emptyList())
+	private val _coverage = MutableStateFlow<Coverage?>(null)
+    internal val coverage:StateFlow<Coverage?> = _coverage
+    private val _choices=MutableStateFlow<Map<String,UpdateChoice>>(emptyMap())
+    internal val choices:StateFlow<Map<String,UpdateChoice>> = _choices
+    fun chooseOnce(item:AppUpdate) {
+        if(!Policies.isUpgrade(item) || item.isInstalled || item.isInstalling)return
+        _choices.update{it+(item.packageName to item.choice())}
+    }
+    fun clearChoice(pkg:String){_choices.update{it-pkg}}
+    fun prefer(item:AppUpdate){
+        if(!Policies.isUpgrade(item))return
+        val pkg=item.packageName
+        val rule=Policies.book.apps[pkg]?:Rule()
+        Policies.change(pkg,rule.copy(preferredSource=item.providerId()))
+        clearChoice(pkg)
+    }
+    fun recommended(items:List<AppUpdate>):AppUpdate? {
+        val pkg=items.firstOrNull()?.packageName ?: return null
+        return resolveChoice(items.filter { !it.watched && !it.isInstalled && Policies.isUpgrade(it) },
+            _choices.value[pkg], Policies::recommend)
+    }
+    private val _failures = MutableStateFlow<List<String>>(emptyList())
     val failures: StateFlow<List<String>> = _failures
     private val _lastCheck = MutableStateFlow<LastCheck?>(null)
 	val lastCheck: StateFlow<LastCheck?> = _lastCheck
@@ -292,13 +314,15 @@ class UpdatesViewModel(
             if(pkg !in Policies.following || !Policies.active(pkg))return@withContext "Track or resume this app first."
             val done=java.util.Collections.synchronizedSet(mutableSetOf<Source>())
             var failures=emptyList<String>()
-            val results=updatesRepository.updates(target=pkg,onSourceAnswered={done.add(it)},
+            var partial:String?=null
+            val results=updatesRepository.updates(target=pkg,onIncomplete={partial=it},onSourceAnswered={done.add(it)},
                 onSourceError={list,_->failures=list.distinct()}).lastOrNull().orEmpty()
             if(done.isEmpty())return@withContext if(failures.isEmpty())"No source answered. Check Update sources." else "Failed · "+failures.joinToString()
-            setSuccess(results.filter{it.packageName==pkg},answered=done.toSet(),target=pkg)
+            setSuccess(results.filter{it.packageName==pkg},answered=done.toSet(),target=pkg,keepLabel=true)
             val current=state.value.updates().any{it.packageName==pkg && it.source in done && Policies.isUpgrade(it)}
-            val outcome=if(current)"Update available" else "No automatic upgrade"
-            "$outcome · ${done.size} sources checked"+if(failures.isEmpty())"" else " · Failed: "+failures.joinToString()
+            val incomplete=Coverage(null,failures,partial,done.size).description()
+            val outcome=if(current)"Update available" else if(incomplete!=null)"Check incomplete" else "No matching update found"
+            if(incomplete!=null)"$outcome. $incomplete" else "$outcome · "+done.joinToString{it.name}
         } finally {mutex.unlock()}
     }
 
@@ -331,6 +355,7 @@ class UpdatesViewModel(
 			_isChecking.value = true
 			_checkProgress.value = null
 			var emitted = false
+            var partial:String?=null
 			try {
 				// The WHOLE list is carried into Loading, not just the in-flight cards.
 				//
@@ -366,7 +391,8 @@ class UpdatesViewModel(
 				badger.changeUpdatesBadge("")
 				_failures.value=emptyList()
                 updatesRepository.updates(
-					onSourceError = { failed, _ ->
+					onIncomplete = { partial=it },
+                    onSourceError = { failed, _ ->
                         if(refreshGeneration.get()==mine)_failures.value=failed.distinct()
 						if (refreshGeneration.get() == mine) {
 							// By name and held longer (build 185). "1 of 10 sources failed" went by
@@ -412,6 +438,10 @@ class UpdatesViewModel(
 					if (refreshGeneration.get() == mine) partialResults = it
 				}
 				val done = answered.toSet()
+                if(refreshGeneration.get()!=mine)return@launchWithMutex
+                val report=Coverage(only?.name,_failures.value,partial,done.size)
+                _coverage.value=report
+                if(report.complete)_lastCheck.value=LastCheck(System.currentTimeMillis(),null)
 				// Nothing is published when nobody answered — every source failed or timed out, or
 				// the one source asked did. Publishing would wipe the cards those sources found
 				// before and, on an empty screen, claim "All up to date"; the failure snackbar has
@@ -780,17 +810,24 @@ class UpdatesViewModel(
         }else super.install(update,uriHandler,notificationPermission)
     }
 
-    fun batch(cards: List<AppUpdate>) = cards.filter { !it.isInstalling && !it.isInstalled && isBatchInstallable(it) }
-        .groupBy { it.packageName }.values.mapNotNull(Policies::batchChoice)
+    fun batch(cards: List<AppUpdate>) = cards.groupBy { it.packageName }.values.mapNotNull { options ->
+        if(options.any { it.isInstalling || it.isInstalled }) null
+        else recommended(options)?.takeIf(::isBatchInstallable)
+    }
 
     fun installAll(
 		uriHandler: androidx.compose.ui.platform.UriHandler,
-		notificationPermission: androidx.activity.compose.ManagedActivityResultLauncher<String, Boolean>? = null
+		notificationPermission: androidx.activity.compose.ManagedActivityResultLauncher<String, Boolean>? = null,
+        displayed:List<AppUpdate>? = null
 	) {
         val updates = batch(state.value.updates())
+        if(displayed!=null && displayed.map{it.choice()}.toSet()!=updates.map{it.choice()}.toSet()){
+            snackBar.snackBar(viewModelScope,TextSnack("Updates changed. Check the list and try again."))
+            return
+        }
 		// Only the first carries the launcher: Android allows one permission request at a
 		// time and answers the rest with an immediate cancel, filling the log with warnings.
-		if(queue.busy)return
+		if(queue.busy || updates.isEmpty() || isChecking.value)return
         val (direct,other)=if(queue.configured || updates.any{it.reviewOffer!=null || Policies.book.installerFor(it.packageName)!=null})
             updates.partition { it.reviewOffer!=null || android.os.Build.VERSION.SDK_INT>=28 && queueable(it) } else emptyList<AppUpdate>() to updates
         queue.start(direct,true)
@@ -936,7 +973,10 @@ class UpdatesViewModel(
 		}
 		badger.changeUpdatesBadge(merged.updates().badgeCount())
 		// A real check, not a republish of the list on screen.
-		if (answered != null) _lastCheck.value = LastCheck(System.currentTimeMillis(), only)
+		// A scoped merge cannot advance the timestamp of a full check.
+        _choices.update { choices -> choices.filter { (pkg,key) ->
+            merged.updates().none { it.packageName==pkg && (it.isInstalled || !key.sameInstallation(it)) }
+        } }
 		// Nothing left to show: the menu item goes, so the switch goes with it. Left on, the next
 		// Skip would leave its card on screen, dimmed, instead of taking it away.
 		if (merged.skipped().isEmpty()) _showSkipped.value = false
