@@ -2,6 +2,12 @@ package com.apkupdater.tracked
 
 /** A signal describes one fact. It never changes tracking, the installed lineage or eligibility. */
 enum class Signal(val reason:String,val strong:Boolean=true) {
+    GRANTED("Superuser allowed"),
+    VECTOR_ON("Vector / LSPosed enabled"),
+    VECTOR_OFF("Vector / LSPosed disabled"),
+    MAGISK_ON("Magisk module enabled"),
+    MAGISK_OFF("Magisk module disabled"),
+    MAGISK_REMOVE("Magisk removal pending"),
     HOOK("Xposed entry point or module manifest"),
     MODULE("Module descriptor packaged with this APK"),
     ROOT("Root integration declared",false),
@@ -18,17 +24,20 @@ enum class Signal(val reason:String,val strong:Boolean=true) {
     SYSTEM("Android system or vendor package")
 }
 
+internal val deviceSignals=mapOf("GRANTED" to "ROOT","VECTOR_ON" to "HOOK","VECTOR_OFF" to "HOOK",
+    "MAGISK_ON" to "MODULE","MAGISK_OFF" to "MODULE","MAGISK_REMOVE" to "MODULE")
+
 data class SmartRule(
     val signals:Set<String> = emptySet(),val order:List<String> = emptyList(),
     val off:Set<String> = emptySet(),val include:Set<String> = emptySet(),
     val exclude:Set<String> = emptySet(),val enabled:Boolean=true
 ) {
     fun matches(pkg:String, facts:Set<String>)=enabled && pkg !in exclude &&
-        (pkg in include || signals.any { it in facts })
+        (pkg in include || facts.any { it in signals || deviceSignals[it] in signals })
     fun explain(pkg:String,facts:Set<String>):String {
         if(pkg in exclude)return "Excluded by you"
         if(pkg in include)return "Included by you"
-        val proof=Signal.values().filter{it.name in signals && it.name in facts}
+        val proof=Signal.values().filter{(it.name in signals || deviceSignals[it.name] in signals) && it.name in facts}
         return (if(proof.any{it.strong})"High" else "Indicative")+" · "+proof.joinToString { it.reason }
     }
     fun validate(){

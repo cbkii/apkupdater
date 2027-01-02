@@ -17,6 +17,7 @@ object Evidence {
 
     @Synchronized fun init(context:Context) {
         val prefs=context.getSharedPreferences("classification1",0)
+        LocalScan.load(context)
         cache=prefs
         current=combine(prefs)
     }
@@ -33,12 +34,21 @@ object Evidence {
             if(origin!="device" && values[1]!=installed)continue
             if(values.last().isNotBlank())out.getOrPut(pkg){mutableSetOf()}.addAll(values.last().split(','))
         }
+        LocalScan.snapshot.value?.matches?.forEach { (pkg,match)->
+            if(prefs.getString("device:$pkg",null)?.substringBefore('|')==match.stamp.toString())
+                out.getOrPut(pkg){mutableSetOf()}.addAll(match.at(now))
+        }
         return out
     }
     private fun publish(prefs:SharedPreferences) {
         val next=combine(prefs)
         if(next!=current){current=next;Policies.changed()}
     }
+    @Synchronized fun localChanged(){
+        cache?.let { publish(it) }
+        Policies.changed()
+    }
+
     @Synchronized fun catalogue(source:String,checked:Map<String,Long>,hits:Map<String,Set<String>>){
         val prefs=cache?:return
         val edit=prefs.edit()

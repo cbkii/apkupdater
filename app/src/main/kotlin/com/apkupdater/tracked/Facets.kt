@@ -61,6 +61,8 @@ fun appTags(a:AppInstalled,offers:List<Offer>,store:Tracked,updates:Set<String>)
             if(p in Policies.managed && offers.none{it.stage!="empty"})add("Unmatched")
             addAll(rules.map{it.mode}.filter{it!="inherit"})
         },
+        "On-device access" to Signal.values().filter { it.name in deviceSignals && it.name in Evidence.forApp(p) }
+            .map { it.reason }.toSet().ifEmpty { setOf("No scan match") },
         "Smart groups" to Policies.book.memberships(p).keys.ifEmpty{setOf("Unclassified")},
         "Groups" to grouped.ifEmpty{setOf("Ungrouped")},
         "Configured sources" to (config+if(config.any{it in feeds})listOf("server") else emptyList()).toSet(),
@@ -99,6 +101,7 @@ fun tagName(s:String)=if(s=="server")Policies.serverName else displayName(s)
                 for(key in groups){
                     val picked=current.picks[key].orEmpty()
                     Section(key+if(picked.isEmpty())"" else " · "+picked.joinToString{tagName(it)}){
+                        if(key=="On-device access")LocalScanPanel()
                         FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                             (data[key].orEmpty()+picked).distinct().forEach{v->
                                 FilterChip(v in picked,{apply(current.toggle(key,v),query)},{Text(tagName(v))})

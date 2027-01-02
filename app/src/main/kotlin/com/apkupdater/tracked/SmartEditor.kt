@@ -3,6 +3,8 @@ package com.apkupdater.tracked
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -52,6 +54,7 @@ private fun SmartRule.correct(pkg:String,pick:String)=copy(
     }
     val current=selected
     if(current==null){
+        Section("On-device access"){ LocalScanPanel() }
         Text("Apps can belong to several groups. The first matching order leads. Explicit priorities win and disabled sources stay off.")
         if(Channels.expand(book.order)!=feeds)Text("Your custom global order takes priority over group suggestions.",color=MaterialTheme.colorScheme.primary)
         OutlinedTextField(query,{query=it},label={Text("Find group")},singleLine=true)
@@ -115,5 +118,35 @@ private fun SmartRule.correct(pkg:String,pick:String)=copy(
         TextButton(onClick={rule=rule.copy(order=emptyList(),off=emptySet())}){Text("Use inherited sources")}
         PriorityList(order-off,order,{""},move={s,by->rule=rule.copy(order=orderMove(order,s,by))},
             toggle={s,on->rule=rule.copy(off=if(on)off-s else off+s)})
+    }
+}
+
+@Composable internal fun LocalScanPanel(){
+    val context=LocalContext.current.applicationContext
+    val scope=rememberCoroutineScope()
+    val current by LocalScan.snapshot.collectAsState()
+    val busy by LocalScan.busy.collectAsState()
+    val message by LocalScan.message.collectAsState()
+    val small=MaterialTheme.typography.bodySmall
+    Text("Read Magisk modules, Vector / LSPosed and superuser grants on this device. Requires root. No background scans.",style=small)
+    current?.let { scan->
+        val date=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT)
+        Text("Last scan · "+date.format(java.util.Date(scan.time)),style=MaterialTheme.typography.labelLarge)
+        Text(listOf("M" to "Magisk", "V" to "Vector / LSPosed", "G" to "Superuser").joinToString("\n"){ (id,title)->
+            val total=when(id){"M"->scan.modules.size;"V"->scan.vector;else->scan.grants}
+            val count=scan.matches.count{(pkg,_)->Evidence.forApp(pkg).any{it in deviceSignals && it.startsWith(id)}}
+            if(id !in scan.available)"$title unavailable" else "$title · $total records · $count apps"
+        },style=small)
+        Text("Enabled means configured. Refresh after changing modules or grants. Shared UIDs are excluded.",style=small)
+        if(scan.modules.isNotEmpty())Section("Installed Magisk modules"){
+            for((id,state) in scan.modules.toSortedMap())Text("$id · $state",style=small)
+        }
+    }
+    if(message.isNotBlank())Text(message,style=small,color=MaterialTheme.colorScheme.error)
+    Row(verticalAlignment=Alignment.CenterVertically){
+        Button(enabled=!busy,onClick={scope.launch{LocalScan.update(context)}}){
+            Text(if(busy)"Scanning…" else if(current==null)"Scan with root" else "Refresh scan")
+        }
+        if(current!=null)TextButton(enabled=!busy,onClick={scope.launch{LocalScan.update(context,true)}}){Text("Clear scan")}
     }
 }

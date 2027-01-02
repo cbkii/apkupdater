@@ -91,7 +91,7 @@ fun AppsScreen(
         SourceSheet(detail,find=app?.let{{detail="";onFindUpdates(it)}}){detail=""}
     }
     val sections=remember(apps,index,filter.group){
-        if(filter.group in setOf("Smart groups","Groups"))apps.flatMap { app->
+        if(filter.group in setOf("Smart groups","Groups","On-device access"))apps.flatMap { app->
             index.getValue(app.packageName).getValue(filter.group).map{it to app}
         }.groupBy({it.first},{it.second}).toSortedMap()
         else apps.groupBy{a->if(filter.group.isEmpty())"" else index.getValue(a.packageName)[filter.group].orEmpty()

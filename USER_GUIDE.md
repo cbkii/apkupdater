@@ -1,6 +1,6 @@
-# APKUpdater · Preview 15
+# APKUpdater · Preview 16
 
-Install the signed **APKUpdater-Tracked-preview15.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
+Install the signed **APKUpdater-Tracked-preview16.apk** over your previous preview. Check the SHA-256 against **SHA256SUMS**. Cancel if Android proposes removing the existing app. The regular APKUpdater package is independent. An existing preview keeps its data, Android Keystore key, rules, history, decisions, pending confirmations, subscriptions and scheduling choices.
 
 ## Smart groups
 
@@ -9,6 +9,18 @@ Go to **Apps → Filters → Smart groups** to filter, or **Group by → Smart g
 In **Settings → Backup and tools → Source policies**, expand **Smart groups**. Edit a group, choose any combination of signals, inspect members, change its default order and switches or move it first. Matching uses any chosen signal. The first matching order leads when there is no explicit order. App, manual group and custom global priorities take precedence. Disabled defaults combine across groups. An explicit app override can change a group default within the existing global and source restrictions. A switch here never turns on a global provider. Policy export includes rules and corrections. Keep exports private. Undo restores the previous policy.
 
 For detected Xposed modules, **Add source** can fill in the conventional repository URL. Verify the project and signer before following it. A module descriptor inside an installed APK indicates a possible companion. Flashable ZIPs are outside the APK install flow. Store installer records do not prove origin. Catalogue evidence reuses ordinary permitted checks and expires after 30 days or an app change. A purchase price or priced in-app products describe monetisation, not the installed edition. No extra Play lookups run for classification.
+
+### Optional on-device scan
+
+In **Apps → Filters → On-device access**, tap **Scan with root**. Approve APKUpdater in your root manager if you want this access. A temporary grant is sufficient. You can also scan from **Settings → Backup and tools → Source policies → Smart groups**. Scanning is independent of the installer. Normal checks and startup never request a scan.
+
+- **Superuser allowed** matches an unexpired Magisk allow row to a single installed app UID. Shared UIDs, denied requests and unrelated profiles do not count. Declaring a root permission alone is weaker evidence.
+- **Vector / LSPosed** matches registered module packages and separates enabled from disabled. The scan does not read target scopes. A configured module may still be inactive at runtime.
+- **Installed Magisk modules** lists module IDs, including disabled modules and pending removals. Only exact package or bundled descriptor matches associate modules with APKs. A standalone ZIP never becomes an APK update.
+
+The existing Root tools, Xposed modules and Module companions groups use this evidence. Filter by **On-device access** for direct matches alone, or select specific scan signals in a custom group. Your exclusions, priorities and tracking decisions still apply.
+
+The last successful snapshot stays in private, backup-excluded device storage. The server receives no grant or module lists. Refresh after changing permissions, modules or APKs. An unavailable manager is reported separately. If a previously available manager cannot be read, the previous snapshot stays in place. **Clear scan** removes the snapshot. Revoke any persistent approval separately in your root manager.
 
 ## Everyday use
 
