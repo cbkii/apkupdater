@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
 @Composable fun FileSummary(r:Review){
     Text(r.offer.pkg,style=MaterialTheme.typography.titleMedium)
     Text(r.version.ifBlank{r.offer.version},style=MaterialTheme.typography.headlineSmall)
-    Note(listOf(r.offer.sourceTitle,r.offer.editionName).distinctBy{it.lowercase()}.joinToString(" · "))
+    Note(listOf(r.offer.sourceTitle,r.offer.displayEdition).distinctBy{it.lowercase()}.joinToString(" · "))
     Text(r.report,style=MaterialTheme.typography.titleSmall)
     val high=r.result.severity==Severity.HIGH
     Surface(color=if(high)MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,shape=MaterialTheme.shapes.medium){
@@ -63,7 +63,6 @@ import kotlinx.coroutines.withContext
         Note("${r.file.length()} bytes")
     }
 }
-private fun Offer.sizeText()=if(bytes>0)"%.1f MiB".format(bytes/1048576.0) else "Size unknown"
 private fun Offer.verdict(cert:String)=when{
     this.cert==PUBLIC_TEST->"High risk · Public test key"
     this.cert.isNotEmpty() && cert.isNotEmpty() && this.cert!=cert->"High risk · Different signer. Android may reject the update."
@@ -84,15 +83,17 @@ private fun Offer.verdict(cert:String)=when{
     var only by remember {mutableStateOf(false)}
     val data=listOf(
         "Version" to (listOf(installed)+rows.map{it.version}),
-        "Edition" to (listOf(baseline?.editionName.orEmpty())+rows.map{it.editionName}),
+        "Edition" to (listOf(baseline?.displayEdition.orEmpty())+rows.map{it.displayEdition}),
         "Source" to (listOf(baseline?.sourceTitle?:"Device")+rows.map{it.sourceTitle}),
         "Publisher" to (listOf(baseline?.sourceTitle.orEmpty())+rows.map{it.channel?.original.orEmpty().ifBlank{it.sourceTitle}}),
+        "Listed ABI" to (listOf(baseline?.listing?.abi.orEmpty())+rows.map{it.listing?.abi.orEmpty()}),
+        "Mod credit" to (listOf(baseline?.listing?.credit.orEmpty())+rows.map{it.listing?.credit.orEmpty()}),
         "Signing" to (listOf("Baseline")+rows.map{it.verdict(cert)}),
         "Build" to (listOf("Installed")+rows.map{if(it.code==0L)"Unknown" else compareBuild(code,it.code,it.issue=="Installed file")}),
         "Permissions" to (listOf("${base.size} requested")+rows.map{o->o.facts?.let{"+${(it.permissions-base).size}  −${(base-it.permissions.toSet()).size}"}.orEmpty()}),
         "Markers" to (listOf(baseline?.facts?.markers.orEmpty().joinToString())+rows.map{it.facts?.markers.orEmpty().joinToString()}),
         "Size" to (listOf(baseline?.sizeText().orEmpty())+rows.map{it.sizeText()}),
-        "Published" to (listOf(baseline?.publication.orEmpty())+rows.map{it.publication})
+        "Published" to (listOf(baseline?.releaseDate.orEmpty())+rows.map{it.releaseDate})
     )
     Row(verticalAlignment=Alignment.CenterVertically){
         Text("Differences only",Modifier.weight(1f));Switch(only,{only=it})
@@ -103,7 +104,7 @@ private fun Offer.verdict(cert:String)=when{
         Row{(listOf("Installed")+rows.indices.map{"Release ${it+1}"}).forEach{
             Text(it,Modifier.width(span),style=MaterialTheme.typography.titleSmall)
         }}
-        data.filter{!only || it.second.distinct().size>1}.forEach{(key,values)->
+        data.filter{it.second.any(String::isNotBlank) && (!only || it.second.distinct().size>1)}.forEach{(key,values)->
             Text(key,Modifier.padding(top=9.dp),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
             Row(Modifier.height(IntrinsicSize.Min)){
                 values.forEachIndexed{i,v->
@@ -213,9 +214,12 @@ private fun Offer.verdict(cert:String)=when{
                     }
                 }
                 installed?.let{otherReason(o,it,status)}?.takeIf{it!=o.issue}?.let{Note(it)}
-                if(!o.editionName.equals(o.sourceTitle,true))Text(o.editionName,style=MaterialTheme.typography.titleSmall)
+                if(!o.displayEdition.equals(o.sourceTitle,true))Text(o.displayEdition,style=MaterialTheme.typography.titleSmall)
                 Text(listOf(o.channel?.original.orEmpty(),o.sourceTitle).filter{it.isNotBlank()}.distinct().joinToString(" via "),style=MaterialTheme.typography.bodyMedium)
-                Note(listOf(o.sizeText(),o.publication).filter{it.isNotBlank()}.joinToString(" · "))
+                Note(o.releaseDetails)
+                o.listing?.let { info->
+                    if(info.credit.isNotBlank())Note("Mod credit · "+info.credit)
+                }
                 val verdict=o.verdict(cert)
                 Text(verdict,color=if(verdict.startsWith("High"))MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     style=MaterialTheme.typography.labelLarge)
@@ -228,6 +232,12 @@ private fun Offer.verdict(cert:String)=when{
                     Link(if(o.post.isNotBlank())"Post" else "Source",o.post.ifBlank{o.origin})
                 }
                 Section("What changed"){
+                    o.listing?.let { info->
+                        if(info.claims.isNotEmpty()){
+                            Text("Advertised by RockMods",style=MaterialTheme.typography.labelLarge)
+                            info.claims.forEach{Note("• $it")}
+                        }
+                    }
                     if(status==ResultKind.Upgrade)Note(o.hint)
                     if(o.code>0)Text("Android build · ${app.code()} → ${o.code}")
                     val facts=o.facts
@@ -245,6 +255,11 @@ private fun Offer.verdict(cert:String)=when{
                     Note("${o.stage} · ${o.verification}")
                     Note(store.last(o))
                     o.facts?.let{Note("${it.components} components · ${it.abi.joinToString()} · ${it.embedded} embedded · ${it.schemes.joinToString()}")}
+                    o.listing?.let { info->
+                        Note(listOf(info.version,info.variant,info.abi,info.size).filter{it.isNotBlank()}
+                            .joinToString(" · ").let{if(it.isBlank())"" else "Website listing · $it"})
+                        if(info.options.size>1)Note("Download options · "+info.options.joinToString(" / "))
+                    }
                     Note(o.evidence)
                     Note(o.cert);Note(o.revision)
                 }

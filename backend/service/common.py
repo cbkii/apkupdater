@@ -73,7 +73,9 @@ activate(read(R/"feedback.json").get("device"))
 def target_id():
     return str(CONFIG.get("sdk",35)) + "/" + ",".join(CONFIG.get("abi",[]))
 
-def limits():
+VERSION = "3.1.16"
+
+def base_limits():
     defaults = dict(freshSeconds=(1800, 0, 1800), reserveMiB=(1536, 512, 32768),
                     browserAttempts=(3, 1, 15), metadataMiB=(32, 1, 256),
                     metadataDays=(7, 1, 30), partialDays=(7, 1, 60))
@@ -84,6 +86,18 @@ def limits():
         v=cfg.get(name,default)
         need(type(v) is int and lo<=v<=hi,"invalid limit "+name)
         result[name]=v
+    return result
+
+
+def limits():
+    # A client may conserve more resources, never relax host limits.
+    result=base_limits()
+    overlay=read(R/"client-limits.json")
+    for k in ("browserAttempts","reserveMiB","metadataMiB","metadataDays"):
+        if k in overlay:
+            v=overlay[k]
+            need(type(v) is int and 1<=v<=32768,"invalid client limit")
+            result[k]=(max if k=="reserveMiB" else min)(result[k],v)
     return result
 
 

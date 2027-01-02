@@ -25,7 +25,7 @@ def restore(path, cap):
 
 def get(endpoint,cap,seconds):
     need(endpoint.startswith(("https://api.github.com/repos/","https://f-droid.org/api/v1/packages/",
-                              "https://www.rockmods.net/apps/")) and 0<cap<=MAX,"listing endpoint")
+                              "https://www.rockmods.net/apps/","https://www.rockmods.net/download/")) and 0<cap<=MAX,"listing endpoint")
     DIR.mkdir(mode=0o700,exist_ok=True)
     need(not DIR.is_symlink() and not DIR.stat().st_mode&0o077,"private listings required")
     path=DIR/(hashlib.sha256(endpoint.encode()).hexdigest()+".etag")

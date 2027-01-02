@@ -22,7 +22,7 @@ data class Offer(
     val evidence:String="",val verification:String="unverified",val local:Boolean=false,val channel:Channel?=null,val facts:Facts?=null,
     val serverVariant:String?=null,val serverState:String?=null,
     val learned:Boolean=false,val failures:Int=0,val lastSuccess:Long=0,
-    val predecessor:String?=null
+    val predecessor:String?=null,val listing:ListingInfo?=null
 ) {
     val remote get() = download.isEmpty() && !local
     val sourceKey get() = "$pkg|$publisher|$label|$origin"
@@ -163,6 +163,19 @@ class Tracked(context:Context) {
             else -> "Unchanged since last check • verify version"
         }
         return o.copy(hint=hint)
+    }
+
+    internal fun manage(command:String):JSONObject {
+        val spec=server
+        check(enabled && spec.isNotBlank())
+        val result=request(spec,command)
+        check(spec==server && enabled)
+        if(command=="manage2" || command.startsWith("pilot2 ")) synchronized(lock){
+            check(spec==server && enabled)
+            enrich(result,rawCache())
+            if(command.startsWith("pilot2 ") && result.optString("ack")=="saved")scheduleSync()
+        }
+        return result
     }
 
     fun ping()=synchronized(lock){
@@ -415,6 +428,8 @@ class Tracked(context:Context) {
                     channel=r.optJSONObject("channel")?.let{gson.fromJson(it.toString(),Channel::class.java)},
                     serverVariant=r.optString("variant"),predecessor=r.optString("predecessor"),serverState=r.optString("eligibility"),
                     learned=r.optBoolean("learned"),failures=r.optInt("failures"),lastSuccess=r.optLong("lastSuccess"),
+                    listing=if(r.getString("source")=="RockMods" && link.startsWith("https://www.rockmods.net/apps/"))
+                        r.optJSONObject("listing")?.let{gson.fromJson(it.toString(),ListingInfo::class.java)} else null,
                     facts=r.optJSONObject("facts")?.let{gson.fromJson(it.toString(),Facts::class.java)})
                 if(issue.isBlank() && entry.stage!="monitor")require(hex64.matches(entry.revision) && hex64.matches(entry.cert) &&
                     entry.bytes in 1..629145600 && entry.code>0)

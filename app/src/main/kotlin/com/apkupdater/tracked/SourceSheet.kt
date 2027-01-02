@@ -26,7 +26,7 @@ import kotlinx.coroutines.*
 import java.text.DateFormat
 import java.util.Date
 
-enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COMPARE }
+enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COMPARE, DEVICE }
 
 @Composable fun SourceSheet(selected:String="", panel:Panel=Panel.DETAILS, incoming:Uri?=null, find:(()->Unit)?=null, close:()->Unit) {
     val context=LocalContext.current
@@ -162,7 +162,12 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
         if(message.isNotBlank())Text(message,style=MaterialTheme.typography.bodySmall)
         val active=review
 
-        if(showLinks){
+        if(panel==Panel.DEVICE){
+            Column(Modifier.fillMaxWidth().verticalScroll(scroll),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text("On-device access",style=MaterialTheme.typography.headlineSmall)
+                LocalScanPanel()
+            }
+        }else if(showLinks){
             Column(Modifier.verticalScroll(scroll),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Text("Linked APKs",style=MaterialTheme.typography.titleLarge)
                 LinkedSources(store,selected,apps)
@@ -261,7 +266,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
             }
         }else if(config){
 
-            Sources(store,busy) {snapshot=store.cache();message=it;revision++}
+            Sources(store,busy,{refresh(it)}) {snapshot=store.cache();message=it;revision++}
         }else{
             val pkg=selected
             val snap=snapshot
@@ -391,7 +396,7 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
     }
 }
 
-@Composable private fun Sources(store:Tracked,busy:Boolean,changed:(String)->Unit) {
+@Composable private fun Sources(store:Tracked,busy:Boolean,refresh:(String)->Unit,changed:(String)->Unit) {
     val clipboard=LocalClipboardManager.current
     var server by remember {mutableStateOf("")}
     var connected by remember {mutableStateOf(store.server.isNotBlank())}
@@ -399,6 +404,16 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
     val scope=rememberCoroutineScope()
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
 
+            Text(Policies.serverName,style=MaterialTheme.typography.headlineSmall)
+            var connection by remember {mutableStateOf(false)}
+            if(connected){
+                ServerPanel(store,busy,refresh)
+                HorizontalDivider()
+                TextButton(onClick={connection=!connection}){
+                    Text(if(connection)"Hide connection settings" else "Connection, LAN and pairing")
+                }
+            }
+            if(!connected || connection){
             var label by remember {mutableStateOf(Policies.serverName)}
             Text(if(connected) "Paired" else "Optional Debian companion server",style=MaterialTheme.typography.titleMedium)
             OutlinedTextField(label,{label=it.take(30)},label={Text("Server display name")},singleLine=true,modifier=Modifier.fillMaxWidth())
@@ -458,22 +473,8 @@ enum class Panel { DETAILS, SOURCES, RULES, INSTALL, SCHEDULE, LOCAL, LINKS, COM
                 changed("Local pairing removed. Revoke the key on your server.")
             }){Text("Remove pairing")}},
             dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
-        if(connected){
-            HorizontalDivider()
-            val snapshot=remember(store.cacheTime()){store.rawCache()}
-            val checked=store.cacheTime()
-            Text("Acquisition",style=MaterialTheme.typography.titleMedium)
-            Text(if(checked<=0)"No check recorded" else "Last check · "+DateFormat.getDateTimeInstance().format(Date(checked)))
-            Text("${store.followed().size} APK links · ${Channels.names.size} channels")
-            var open by remember{mutableStateOf(false)}
-            TextButton(onClick={open=!open}){Text(if(open)"Hide diagnostics" else "Connection and source issues")}
-            if(open){
-                Text(if(store.conflict)"Rules conflict · review your local choices before syncing." else "Route · "+store.lastRoute.ifEmpty{"Not tested"})
-                snapshot?.problems.orEmpty().distinct().forEach{Text(Channels.notice(it))}
-                store.diagnostics().forEach {Text(it,style=MaterialTheme.typography.bodyMedium)}
-                Text("Browser and cache limits are set on Debian. Open Custom Repositories to edit APK links.")
             }
-        }
+            Spacer(Modifier.height(16.dp))
     }
 }
 

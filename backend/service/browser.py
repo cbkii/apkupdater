@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import sys, runpy, os, hashlib, re, json, time, urllib.parse as url, signal
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from targets import rank
+import rock
 from free_links import permitted_url, restricted
 
 allowed = (
@@ -115,8 +115,6 @@ def variant(page, item, idx, deadline):
             if re.fullmatch(r"Link [1-5]", title, re.I):
                 lines = el.evaluate('e=>e.parentElement.parentElement.innerText.trim()').splitlines()
                 family = lines[0] if lines else ""
-                pattern = item.get("variant","Normal Version|Universal")
-                android = re.fullmatch(r"Download \(Android [0-9.L]+\+\)",family,re.I)
                 # Some layouts use a generic Download heading. The ABI,
                 # edition and size follow on separate lines above Link 1.
                 fields=[]
@@ -124,18 +122,11 @@ def variant(page, item, idx, deadline):
                     if re.fullmatch(r"Link [1-5]",line.strip(),re.I): break
                     if line.strip(): fields.append(line.strip())
                 text=" ".join(fields[:4])
-                generic=family.strip().lower()=="download" and not item.get("customVariant")
-                if restricted(text) or not (re.search(pattern,text,re.I) or generic
-                        or android and pattern=="Normal Version|Universal"):
-                    continue
             else:
-                text = title
-                if item.get("customVariant") and not re.search(item["variant"], text, re.I):
-                    continue
-            if item.get("abiPattern") and not re.search(item["abiPattern"], text, re.I):
-                continue
-            score = rank(text, item.get("abis",[]), item.get("sdk",0))
-            if score is None or score == (0,0) and not item.get("abiPattern"):
+                family=None
+                text=title
+            score=rock.score(item,text,family)
+            if score is None:
                 continue
             matches.setdefault((score,text), []).append(el)
         if matches:
@@ -144,6 +135,8 @@ def variant(page, item, idx, deadline):
             if len(choices)>1:
                 return None, "multiple compatible variants"
             links = choices[0]
+            selected=next(text for (score,text) in matches if score==top)
+            print("panel",json.dumps([selected[:160],[t[:160] for _,t in list(matches)[:6]]]),flush=True)
             print("routes",len(links),flush=True)
             if item.get("slotOrder"):
                 idx = next((s for s in item["slotOrder"] if 0 <= s < len(links)), -1)

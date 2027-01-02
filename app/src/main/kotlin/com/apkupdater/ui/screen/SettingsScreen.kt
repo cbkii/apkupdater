@@ -319,7 +319,7 @@ fun SourcesSettings(viewModel: SettingsViewModel) {
             }
 
             row("private") {
-                SettingsCategory("Connection and diagnostics",if(viewModel.releases.server.isEmpty())"Pair your server" else viewModel.releases.lastRoute.ifEmpty{"Test connection · Home LAN"},R.drawable.ic_custom_server){ visible=true }
+                SettingsCategory("Manage "+com.apkupdater.tracked.Policies.serverName,if(viewModel.releases.server.isEmpty())"Pair your server" else "Apps, channels, limits and connection",R.drawable.ic_custom_server){ visible=true }
             }
         }
         if(visible) com.apkupdater.tracked.SourceSheet(panel=com.apkupdater.tracked.Panel.SOURCES){ visible=false }
@@ -960,6 +960,17 @@ private fun AccentColorDialog(
 
 @Composable
 fun ToolsSettings(viewModel: SettingsViewModel) = LazyColumn(contentPadding = PaddingValues(vertical = 6.dp)) {
+    item {
+        var open by remember { mutableStateOf(false) }
+        val scan by com.apkupdater.tracked.LocalScan.snapshot.collectAsStateWithLifecycle()
+        SettingsGroup {
+            row("deviceScan"){
+                SettingsCategory("On-device access",scan?.let{ (if(it.imported)"Imported" else "Root scan")+" · ${it.matches.size} app matches" }
+                    ?: "Scan Magisk, Vector and superuser grants",R.drawable.ic_rules){open=true}
+            }
+        }
+        if(open)com.apkupdater.tracked.SourceSheet(panel=com.apkupdater.tracked.Panel.DEVICE){open=false}
+    }
     item {
         var visible by remember { mutableStateOf(false) }
         SettingsGroup {

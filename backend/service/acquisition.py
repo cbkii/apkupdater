@@ -110,6 +110,9 @@ def browser(item, index, elapsed=0):
         timeout=limit + 5,
     )
     for line in result.stdout.splitlines():
+        if line.startswith("panel "):
+            selected,options=json.loads(line[6:])
+            item["panel"]=rock.description(item,selected,options)
         parts = line.split()
         if len(parts)==2 and parts[0]=="routes" and parts[1].isdigit():
             item["routeCount"] = int(parts[1])
@@ -124,3 +127,32 @@ def browser(item, index, elapsed=0):
             return "Mirror or control timed out"
         return "Browser transfer interrupted"
     return result.stdout.splitlines()[-1][:150]
+
+
+def describe(item,job,seconds):
+    """Presentation only. Reuse the browser selection or a recent exact release panel."""
+    import listings
+    if not item.get("packageListed") or item.get("issue") in ("Different package","Different edition"):
+        return None
+    if not item.get("headline"):  # Older listing adapters
+        return None
+    key=hashlib.sha256(json.dumps([item["revision"],item["sdk"],item["abis"],item["variant"],
+        item["customVariant"],item["abiPattern"],item["details"],item["sections"]],sort_keys=True).encode()).hexdigest()
+    saved=job.get("panel",{})
+    now=int(time.time())
+    if item.get("panel"):
+        info=item["panel"]
+    elif saved.get("key")==key and 0<=now-saved.get("at",0)<21600:
+        return saved["data"]
+    else:
+        info=rock.description(item)
+        page=item.get("downloadPage")
+        if not page or seconds<7:
+            return info
+        try:
+            body=listings.get(page,1200000,min(8,int(seconds)-4))
+            info=rock.download_info(item,body)
+        except (ValueError,OSError,sp.SubprocessError,re.error):
+            return info
+    job["panel"]=dict(key=key,at=now,data=info)
+    return info

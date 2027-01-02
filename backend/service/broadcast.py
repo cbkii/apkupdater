@@ -160,6 +160,7 @@ async def process(client, req):
         sys.stdout.buffer.flush()
         return {"sent": count == item["size"]}
     rows = {}
+    origins = []
     cursor = req.get("cursor", 0)
     high = cursor
     # Overlap a few posts for edits. Advance only across a contiguous page.
@@ -169,9 +170,18 @@ async def process(client, req):
         high = max(high, msg.id)
         # A forwarded post may identify another channel. Never contact that peer.
         hit = describe(msg, target, terms)
+        if hit and hit[1].get("origin"):
+            r=hit[1]
+            peer=getattr(getattr(msg,"forward",None),"chat",None)
+            handle=""
+            if (isinstance(peer,types.Channel) and "tg:"+str(peer.id)==r["origin"] and peer.broadcast
+                    and not any(getattr(peer,k,False) for k in ("scam","fake","restricted","noforwards"))):
+                handle=peer.username or ""
+            origins.append(dict(pkg=hit[0],origin=r["origin"],originalMid=r["originalMid"],
+                                handle=handle,published=r["published"],doc=bool(r.get("doc"))))
         if hit and hit[1]["mid"] > rows.get(hit[0], {}).get("mid", 0):
             rows[hit[0]] = hit[1]
-    return dict(cursor=high, rows=rows, channels=known)
+    return dict(cursor=high, rows=rows, channels=known, **({"origins":origins} if origins else {}))
 
 
 async def protect(client, req):

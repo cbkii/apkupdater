@@ -812,10 +812,11 @@ fun TvUpdateItem(
                 else->""
             }
             Column(Modifier.padding(horizontal=14.dp,vertical=2.dp)){
-                Text(listOf(offer.sourceTitle,offer.editionName).distinct().joinToString(" · "),
+                Text(listOf(offer.sourceTitle,offer.displayEdition).distinct().joinToString(" · "),
                     style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                if(offer.listing!=null)Text(offer.releaseDetails,style=MaterialTheme.typography.bodySmall)
                 if(warning.isNotEmpty())Text(warning,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelLarge)
-                if(compact && expanded)Text(offer.publication+" · "+offer.verification,style=MaterialTheme.typography.bodySmall)
+                if(compact && expanded)Text(if(offer.listing!=null)offer.verification else offer.publication+" · "+offer.verification,style=MaterialTheme.typography.bodySmall)
             }
         }else if (showFull) CardDetails(app.whatsNew, app.packageName, app.versionCode, app.oldVersionCode, app.arch)
 		// Takes up whatever height the card was given beyond its content — which happens only

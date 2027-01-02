@@ -1,4 +1,4 @@
-# APKUpdater service 3.1.14
+# APKUpdater service 3.1.16
 
 The Debian companion is optional. A restricted SSH command starts a process for each request. There is no daemon, new listener, cron job, inbound HTTP, password exchange or shared Telegram login. One service account serves one policy owner. The package contains no profiles, signing material, downloads or channel IDs. The architecture-independent package targets Debian 13 with Python 3.11 or later and native Android build tools.
 
@@ -7,7 +7,7 @@ The Debian companion is optional. A restricted SSH command starts a process for 
 Check the release hashes first. On the Debian host run
 
 ```sh
-sudo apt install ./apkupdater-service_3.1.14_all.deb
+sudo apt install ./apkupdater-service_3.1.16_all.deb
 apkupdater-service init
 apkupdater-service doctor
 ```
@@ -162,3 +162,24 @@ The worker selects among the compatible controls actually offered. An untried mi
 The worker accepts same-origin absolute or relative release links with the exact release path and version. It evaluates the variant information above numbered links, waits on visible positive countdowns and checks the enabled free control again before each click. A changed query token alone does not count as a new step. A wait that cannot fit the remaining budget can defer a known slow route to the next check.
 
 Chromium stages the transfer in a private directory on the cache filesystem. After the browser finishes, the service checks the file header, size and digest and promotes it by rename. Package, ABI, signing and variant checks still govern catalogue use. This saves a second full-file copy without opening extra connections. Service-side throttles, account checks and interactive prompts remain in effect.
+
+### Manage from Android · 3.1.16
+
+Use **Home → Manage Custom Server** on an enabled paired phone. The existing restricted SSH command now accepts four additional protocol 2 operations.
+
+* `manage2` reads service status, device target, configured app mappings, approved channel names, rolling request budget, cache usage, mirror outcomes and permitted result summaries. It makes no provider requests. Cache totals count files, not newly verified updates.
+* `tune2 REV ATTEMPTS FREE MIB DAYS` sets bounded integer limits shared by clients of this service account. The host sets the maximum browser attempts, listing cache size and lifetime, and the minimum free space. The client can increase the free space reserve up to 32768 MiB. Changes take effect on subsequent checks. Returning to host defaults removes the corresponding overrides.
+* `alias2 REV DATA` sets zero to six extra literal Telegram names for one existing mapped package. DATA is a URL-safe, unpadded base64 JSON object with `pkg` and `add`. An empty list restores the host mapping. This cannot configure a channel or change the package, website, signer or selected variant. Aliases change matching on subsequent permitted checks. Existing account limits still apply.
+
+* `pilot2 REV ID PACKAGE` permits one host-reviewed candidate for one mapped app. `pilot2 REV 0 stop` stops it. The channel must already be accessible under its numeric broadcast ID. The service never joins channels. Existing policy, account checks, verification and budgets still apply. A pilot is separate from the permanent directory.
+
+All writes use a nonblocking exclusive lease, compare the current revision and commit one private file atomically. A conflict requires reload. If a save is interrupted, reload to confirm its state. Host policies, credentials, account authorisation, service installation and provider registration remain local to Debian. Pair only clients you trust to edit these shared limits and aliases. Back up `client-limits.json` and `client-aliases.json` alongside your existing private files if present. Older services ignore both. No new process or scheduled job is required.
+
+RockMods metadata comes from package-matched product pages and compatible version-specific download panels. Selected panel details are reused for six hours unless the listing or target changes. Advertised sizes, credits and features are supplementary evidence only. A page cannot change an APK identity, fingerprint or installation decision.
+
+
+### Telegram source suggestions
+
+Normal permitted feed lookups retain at most 500 distinct publisher/post references for 180 days of recommendations. Data includes app, channel, timestamp, public username if available, and whether the reference pointed to an APK. No message bodies, sessions or extra requests are needed. An inferred publisher remains a lead. No release is verified by a forward.
+
+To let the paired owner test a lead, add a private file `channel-candidates.json` in the service data directory with mode 600. Use a JSON object keyed by a verified numeric broadcast ID. Each value has a display `name`, optional public `handle` without @ and optional `targets` array of mapped packages. Keep reference-only feeds out. Entries are inactive until the owner confirms one channel and one app on Android. Only one pilot may be active across the account. Stop it in Telegram sources before removing a mapping or reverting the service. `client-pilot.json` holds that decision, and `publisher-history.json` contains local observations. Keep both private.

@@ -18,6 +18,98 @@ p.CONFIG["apps"] = {pkg: {"assets": [dict(edition="Test", asset=spec)], "terms":
 
 
 class Tests(unittest.TestCase):
+    def test_channel_recommendations_are_passive_and_pilot_is_scoped(self):
+        d=p.discovery
+        channel=dict(id=12345,name="newsfeed",source="Telegram")
+        with patch.dict(p.CONFIG,channels=[channel]),patch.object(channels,"call",side_effect=AssertionError):
+            save(d.SEEDS,{"67890":dict(name="New source",targets=[pkg])})
+            row=dict(self.row,individual=True,sources=["tg:12345"])
+            save(p.POLICY,dict(items={pkg:row}))
+            hit=dict(pkg=pkg,origin="tg:67890",originalMid=222,published=int(p.time.time()),doc=1)
+            d.record([hit,hit,dict(hit,originalMid=0),dict(hit,origin="tg:54321",doc=0)])
+            def run(cmd):
+                buf=io.BytesIO()
+                p.handle(cmd,buf)
+                return json.loads(buf.getvalue())
+            s=run("manage2")
+            self.assertEqual(len(s["channels"]),1)
+            self.assertEqual([v["hits"] for v in s["suggestions"]],[1,1])
+            self.assertEqual(s["suggestions"][0]["gaps"],[pkg])
+            self.assertFalse(s["suggestions"][1]["reviewed"])
+            cmd="pilot2 "+s["revision"]+" "
+            with self.assertRaises(ValueError):run(cmd+"54321 "+pkg)
+            with self.assertRaises(ValueError):run(cmd+"67890 unknown.app")
+            live=run(cmd+"67890 "+pkg)
+            self.assertEqual(live["channels"][-1]["pilotPkg"],pkg)
+            self.assertEqual(run(cmd+"0 stop")["ack"],"conflict")
+            with self.assertRaises(ValueError):run("pilot2 "+live["revision"]+" 67890 "+pkg)
+            self.assertEqual(run("pilot2 "+live["revision"]+" 0 stop")["pilot"],{})
+            self.assertFalse(p.permitted(dict(row,sources=["tg:67890"]),"tg:67890","Broadcast"))
+            self.assertFalse((root/"telegram-budget.json").exists())
+
+
+    def test_restricted_management(self):
+        import base64
+        def send(command):
+            stream=io.BytesIO()
+            p.handle(command,stream)
+            return json.loads(stream.getvalue())
+        first=send("manage2")
+        self.assertNotIn("config",first)
+        self.assertEqual(first["profiles"][0]["terms"],["Example"])
+        cmd="tune2 "+first["revision"]
+        for v in (" 9 2000 12 1"," 2 1024 12 1"," 3 1536 200 1"," 2 2048 10 0"," 2 2000 12 3 ping"):
+            with self.assertRaises(ValueError):send(cmd+v)
+        s=send(cmd+" 2 2000 12 3")
+        self.assertEqual(s["limits"]["browserAttempts"],2)
+        self.assertEqual(send(cmd+" 1 3000 12 3")["ack"],"conflict")
+        self.assertEqual(p.limits()["reserveMiB"],2000)
+        with patch.dict(p.CONFIG,limits={"browserAttempts":1,"reserveMiB":3000}):
+            self.assertEqual(p.limits()["reserveMiB"],3000)
+            self.assertEqual(p.limits()["browserAttempts"],1)
+        s=send("tune2 "+s["revision"]+" 3 1536 32 7")
+        self.assertEqual(s["limits"],first["limits"])
+        def edit(k,v):
+            data=base64.urlsafe_b64encode(json.dumps(dict(pkg=k,add=v)).encode()).decode().rstrip("=")
+            return send("alias2 "+s["revision"]+" "+data)
+        for k,v in (("org.unknown",["example"]), (pkg,[".*test"]), (pkg,["https://example.org"])):
+            with self.assertRaises(ValueError):edit(k,v)
+        s=edit(pkg,["Example","Foo Pro","foo pro"])
+        self.assertEqual(s["profiles"][0]["extra"],["Foo Pro"])
+        self.assertEqual(p.management.profiles()[pkg],["Example","Foo Pro"])
+        self.assertEqual(p.CONFIG["apps"][pkg]["terms"],["Example"])
+        self.assertEqual(edit(pkg,[])["profiles"][0]["extra"],[])
+        self.assertFalse((root/"telegram-budget.json").exists())
+
+    def test_panel_evidence(self):
+        import rock,listings
+        profile=dict(rock="demo",terms=["Demo"],pkg=pkg,variant="Mod 2")
+        link="https://www.rockmods.net/apps/demo-mod-apk"
+        listing=('<script type="application/ld+json">'+json.dumps({"@type":"SoftwareApplication",
+                 "name":"Demo (Premium)","url":link,"softwareVersion":"3.0","operatingSystem":"Android"})+
+                 '</script><a href="https://play.google.com/store/apps/details?id='+pkg+'"></a>'
+                 '<a href="/download/demo-mod-apk?version=3.0">Download</a>'
+                 '<h2>MOD Features</h2><p>Mod 1</p><li>Mod by First</li>'
+                 '<p>MOD <!-- -->2</p><li>Feature listed</li><li>Mod by Second</li>').encode()
+        panel=(b'<h1>Demo (Premium)</h1><p>v3.0 - files</p>'
+               b'<span>Download Mod 1</span><span>99 MB</span><a href="/file/abc">Link 1</a>'
+               b'<span>Download Mod 2</span><span>Arm64</span><span>12.5 MB</span><a href="/file/cba">Link 1</a>')
+        with patch.object(listings,"get",side_effect=[listing,panel]) as fetch:
+            item=acquisition.listing(profile)
+            item["abis"]=["arm64-v8a"]
+            job={}
+            info=acquisition.describe(item,job,20)
+            self.assertEqual(info["size"],"12.5 MB")
+            self.assertEqual(info["edition"],"Premium")
+            self.assertEqual(info["credit"],"Second")
+            self.assertEqual(info["claims"],["Feature listed"])
+            self.assertEqual(info,acquisition.describe(item,job,20))
+            self.assertEqual(fetch.call_count,2)
+            self.assertNotIn("size",rock.download_info(item,panel.replace(b"v3",b"v4")))
+            self.assertNotIn("size",rock.download_info(item,panel.replace(b"Arm64",b"x86")))
+            self.assertIsNone(acquisition.describe(dict(item,packageListed=False),job,20))
+
+
     def test_queued_rock_rotates_without_preempting_primary_or_moving_fallback(self):
         tasks=[(0,"a","a","","","rock",{}, ""), (1,"b","b","","","rock",{},""),
                (0,"c","b","","","telegram",{}, ""), (0,"d","b","","","telegram",dict(fallbackFor="RockMods"),"")]
@@ -427,7 +519,7 @@ class Tests(unittest.TestCase):
         meta=dict(pkg=pkg,code=8,cert="other")
         def find(**changes):
             return p.cached_post(pkg,"tg:12345","Broadcast",row,channel,dict(job,**changes),{},ledger)
-        with patch.object(p,"locate",return_value=Path(sha+".apk")), patch.object(p.targets,"mismatch",return_value=""), \
+        with patch.dict(p.CONFIG,channels=[channel]), patch.object(p,"locate",return_value=Path(sha+".apk")), patch.object(p.targets,"mismatch",return_value=""), \
              patch.object(p.inspect_apk,"inspect",return_value=dict(meta=meta)), \
              patch.object(p,"proof",return_value=dict(sha=sha,evidence="")) as proof:
             self.assertEqual(find()["sha"],sha)

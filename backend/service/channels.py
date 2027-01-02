@@ -61,6 +61,9 @@ def call(req):
             finish(path, state, result, int(time.time()))
         need(not result.get("error"), result.get("error", "unavailable"))
         remember(result)
+        if result.get("origins"):
+            import discovery
+            discovery.record(result["origins"])
         if "item" in req:
             need(result.get("sent") and out.stat().st_size == req["item"]["size"], "incomplete")
             dg = sha256(out)
@@ -129,6 +132,8 @@ def display(channel):
     title = cached.get("title") or channel.get("title") or ""
     return dict(
         key=identity(channel),
+        pilotPkg=channel.get("pilotPkg",""),
+        fallbackFor=channel.get("fallbackFor",""),
         family=channel["source"],
         title=title,
         username=name,

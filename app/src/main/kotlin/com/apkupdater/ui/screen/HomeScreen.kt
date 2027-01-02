@@ -422,7 +422,13 @@ fun StartScreen(
 								repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
 							}
 						}
-						// Play's and RuStore's own actions, in one quiet row under the grid, in the
+						if (com.apkupdater.data.ui.CustomServerSource in sources) {
+                            var manage by remember { mutableStateOf(false) }
+                            SourceActionChip(R.drawable.ic_custom_server,
+                                "Manage " + com.apkupdater.tracked.Policies.serverName, onClick = { manage = true })
+                            if (manage) com.apkupdater.tracked.SourceSheet(panel=com.apkupdater.tracked.Panel.SOURCES){ manage=false }
+                        }
+                        // Play's and RuStore's own actions, in one quiet row under the grid, in the
 						// order their sources have.
 						val withActions = sources.filter { it == PlaySource || it == RuStoreSource }
 						if (withActions.isNotEmpty()) {

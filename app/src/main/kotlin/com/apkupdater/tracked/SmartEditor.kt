@@ -131,15 +131,17 @@ private fun SmartRule.correct(pkg:String,pick:String)=copy(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
     ){ uri-> if(uri!=null)scope.launch{LocalScan.update(context,source=uri)} }
     val small=MaterialTheme.typography.bodySmall
-    Text("Read Magisk modules, Vector / LSPosed and superuser grants on this device. Magisk 31 requires approval in Superuser → +. No background scans.",style=small)
+    if(current==null)Text("On Magisk 31, add APKUpdater in Superuser → + before scanning. This scan stays on your device.",style=small)
+    if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
     current?.let { scan->
         val date=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT)
-        Text((if(scan.imported)"Imported · " else "Last scan · ")+date.format(java.util.Date(scan.time)),style=MaterialTheme.typography.labelLarge)
+        Text((if(scan.imported)"Imported · " else "Root scan completed · ")+date.format(java.util.Date(scan.time)),style=MaterialTheme.typography.labelLarge)
         Text(listOf("M" to "Magisk", "V" to "Vector / LSPosed", "G" to "Superuser").joinToString("\n"){ (id,title)->
             val total=when(id){"M"->scan.modules.size;"V"->scan.vector;else->scan.grants}
             val count=scan.matches.count{(pkg,_)->Evidence.forApp(pkg).any{it in deviceSignals && it.startsWith(id)}}
-            if(id !in scan.available)"$title unavailable" else "$title · $total records · $count apps"
+            if(id !in scan.available)"$title unavailable" else "$title · $total records · "+if(count==1)"1 app" else "$count apps"
         },style=small)
+        Text("${scan.matches.size} app matches at scan time",color=MaterialTheme.colorScheme.primary)
         Text("Enabled means configured. Refresh after changing modules or grants. Shared UIDs are excluded.",style=small)
         if(scan.modules.isNotEmpty())Section("Installed Magisk modules"){
             for((id,state) in scan.modules.toSortedMap())Text("$id · $state",style=small)

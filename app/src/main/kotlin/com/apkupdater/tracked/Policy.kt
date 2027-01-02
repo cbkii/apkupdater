@@ -54,7 +54,9 @@ data class Book(val schema:Int=2, val groups:Map<String,Group> = emptyMap(),
         val off=memberships(pkg).values.flatMap { Channels.expand(it.off) }.toSet()
         return priority.filter { s ->
             if(chain.any{it.onlySource.isNotBlank() && it.onlySource!=s})return@filter false
-            val family=Channels.names[s]?.family
+            val channel=Channels.names[s]
+            if(channel!=null && channel.pilotPkg.isNotBlank() && channel.pilotPkg!=pkg)return@filter false
+            val family=channel?.family
             if(s in disabled || family in disabled && family!="RockMods")return@filter false
             // Only an explicit per-app decision overrides an inherited source default.
             val own=apps[pkg]

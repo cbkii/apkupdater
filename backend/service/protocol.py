@@ -1,7 +1,9 @@
 import subprocess as sp, base64, contextlib, datetime, hashlib, io, json, re, shutil, time, zipfile, tempfile
 from pathlib import Path
 from common import *
-import assets, metadata, routes, variants
+import assets, metadata, routes, variants, management, discovery
+
+discovery.activate()
 from free_links import approved_mirror
 
 providers = ["Telegram", "RockMods", "Other Telegram", "Mod asset", "Project", "Direct asset"]
@@ -15,10 +17,19 @@ def digest(obj):
     return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def effective_policy():
+    state=read(POLICY)
+    scope={channels.identity(c):c.get("pilotPkg") for c in CONFIG.get("channels",[])}
+    for pkg,row in state.get("items",{}).items():
+        row["sources"]=[k for k in row["sources"] if not k.startswith("tg:") or
+                        k in scope and (not scope[k] or scope[k]==pkg)]
+    return state
+
+
 def accept(req):
     need(req.get("schema") == 2 and set(req)-{"device"} == {"schema", "base", "items"}, "version")
-    st = read(POLICY)
-    channelKeys = {channels.identity(c) for c in CONFIG.get("channels", [])}
+    st = effective_policy()
+    channelKeys = {channels.identity(c):c.get("pilotPkg") for c in CONFIG.get("channels", [])}
     rules = req["items"]
     need(isinstance(rules, dict) and len(rules) <= len(packages) + 80, "packages")
     for pkg, row in rules.items():
@@ -43,7 +54,7 @@ def accept(req):
             isinstance(row["sources"], list)
             and type(row.get("individual", False)) == bool
             and set(row["sources"])
-            <= set(providers) | (channelKeys if row.get("individual") else set())
+            <= set(providers) | ({k for k,v in channelKeys.items() if not v or v==pkg} if row.get("individual") else set())
             and len(row["sources"]) <= len(providers) + len(channelKeys),
             "sources",
         )
@@ -106,6 +117,8 @@ def revalidate(index, rules, token, now):
 
 
 def permitted(row, src, label, sha="", link=""):
+    if src.startswith("tg:") and not any(channels.identity(c)==src for c in CONFIG.get("channels",[])):
+        return False
     key = src + "|" + label + "|" + (link if src == "Direct asset" else "")
     return (
         src in row["sources"]
@@ -218,7 +231,7 @@ def annotations():
     # Metadata only, from verified local records. No requests or cache writes.
     rows = []
     receipts = read(R / "post-receipts.json")
-    state = read(POLICY)
+    state = effective_policy()
     policy = state.get("items", {})
     index = read(INDEX)
     current = index.get("files", {}) if index.get("token") == state.get("token") else {}
@@ -351,7 +364,8 @@ def stream_current(token, sha, out):
     # Read-only grants can stream concurrently. Expiry and quarantine
     # still use the exclusive recovery path below.
     with lease(shared=True):
-        st,idx=read(POLICY),read(INDEX)
+        discovery.activate()
+        st,idx=effective_policy(),read(INDEX)
         obj=idx.get("files",{}).get(sha)
         if not obj or not 0<=time.time()-obj["at"]<14400 or idx.get("token")!=token:
             return False
@@ -376,7 +390,7 @@ def health():
 
 
 def recover(token, request):
-    state, idx = read(POLICY),read(INDEX)
+    state, idx = effective_policy(),read(INDEX)
     receipt=idx.get("receipt",{})
     need(token==state.get("token")==idx.get("token") and state.get("target",target_id())==target_id()
          and request==receipt.get("request") and 0<=time.time()-receipt["at"]<300, "expired check")
@@ -397,7 +411,7 @@ def recover(token, request):
 
 
 def brief():
-    state=read(POLICY)
+    state=effective_policy()
     return dict(schema=2,smart=2,compact=True,recovery=True,limits=limits(),lastCheck=health(),target=target_id(),packages=packages,
                 compareInstalled=[pkg for pkg,profile in CONFIG["apps"].items()
                                   if profile.get("baseline") and profile.get("edition")],
@@ -413,10 +427,35 @@ def handle(command, out):
         if stream_current(*command.split()[1:],out):return
     need((R / "enabled").is_file(), "disabled")
     # A profile ping takes an atomic snapshot even while an acquisition holds the writer lease.
-    with contextlib.nullcontext() if command in ("profiles2","profiles3") else lease(), contextlib.redirect_stdout(
+    with contextlib.nullcontext() if command in ("profiles2","profiles3","manage2") else lease(), contextlib.redirect_stdout(
         io.StringIO()
     ):
-        if command in ("profiles2","profiles3"):
+        discovery.activate()
+        if command=="manage2" or re.fullmatch(management.WRITE,command):
+            ack="" if command=="manage2" else management.apply(command)
+            res=management.status(health(),ack)
+            state=effective_policy()
+            rules=state.get("items",{})
+            jobs=read(R/"jobs.json")
+            results=read(R/"results.json")
+            res["progress"]=[]
+            for key,record in results.items():
+                pkg=record["pkg"]
+                if (pkg not in rules or record.get("target",target_id())!=target_id() or
+                        state.get("target")!=target_id() or not permitted(rules[pkg],record["source"],
+                            record["edition"],record["sha"],record["link"])
+                        or not variants.allowed(rules[pkg],record.get("variant",""))):
+                    continue
+                job=jobs.get(key,{})
+                res["progress"].append(dict(pkg=pkg,source=record["source"],stage=record["stage"],
+                    checked=job.get("at",0),retry=job.get("next",0),queued=bool(job.get("queuedAt"))))
+            res["annotations"]=[{k:v[k] for k in ("pkg","link","sha","version","listing")}
+                for v in results.values()
+                if v.get("source")=="RockMods" and v.get("listing") and v["pkg"] in rules
+                and v.get("target",target_id())==target_id() and state.get("target")==target_id()
+                and permitted(rules[v["pkg"]],v["source"],v["edition"],v["sha"],v["link"])
+                and variants.allowed(rules[v["pkg"]],v.get("variant",""))][:100]
+        elif command in ("profiles2","profiles3"):
             res=brief()
             if command=="profiles2":
                 res["annotations"]=annotations()
@@ -432,7 +471,7 @@ def handle(command, out):
             res = catalog(*command.split()[1:])
         elif re.fullmatch("fetch2 [a-f0-9]{64} [a-f0-9]{64}", command):
             _, token, sha = command.split()
-            st = read(POLICY)
+            st = effective_policy()
             idx = read(INDEX)
             need(st.get("target",target_id()) == target_id(), "sync target")
             need(st["token"] == token, "stale")
@@ -618,7 +657,7 @@ def work_order(tasks, jobs, now):
 
 
 def catalog(token, only="", background=False, request=None):
-    st = read(POLICY)
+    st = effective_policy()
     need(st.get("target",target_id()) == target_id(), "sync target")
     need(token == st.get("token") and (not only or only in st["items"]), "stale")
     rules = st["items"]
@@ -627,6 +666,7 @@ def catalog(token, only="", background=False, request=None):
     start = time.monotonic()
     errors = set()
     session = {}
+    aliases=management.profiles()
     cfg=limits()
     budget={"browser":cfg["browserAttempts"]}
     stats=dict(reused=0,reassessed=0,empty=0,deferred=0,attempted=0)
@@ -685,6 +725,8 @@ def catalog(token, only="", background=False, request=None):
                 queue("RockMods", "rock", p["rock"])
             if p.get("terms"):
                 for channel in CONFIG.get("channels", []):
+                    if channel.get("pilotPkg") and (not row.get("individual") or pkg!=channel["pilotPkg"]):
+                        continue
                     if row.get("individual"):
                         if src == channels.identity(channel):
                             queue("Broadcast", "telegram", channel)
@@ -694,7 +736,7 @@ def catalog(token, only="", background=False, request=None):
     feeds = {}
     for _, _, pkg, src, label, kind, arg, _ in tasks:
         if kind == "telegram":
-            feeds.setdefault(arg["id"], {})[pkg] = CONFIG["apps"][pkg]["terms"]
+            feeds.setdefault(arg["id"], {})[pkg] = aliases[pkg]
     # Only a configured channel may be a web fallback. Resolve the website first,
     # even when its response is cached, or the fallback has a higher priority.
     def fallback(kind, arg):
@@ -711,6 +753,8 @@ def catalog(token, only="", background=False, request=None):
     scanned = {}
     for _, key, pkg, src, label, kind, arg, link in work_order(tasks,jobs,time.time()):
         p = CONFIG["apps"].get(pkg, {})
+        if kind=="telegram":
+            p=dict(p,terms=aliases[pkg])
         row = rules[pkg]
         if fallback(kind, arg):
             if arg["fallbackFor"] != "RockMods":
@@ -757,6 +801,8 @@ def catalog(token, only="", background=False, request=None):
                     continue
                 try:
                     result=proof(pkg,row,src,label,prior["link"],prior["sha"],prior["date"],p,ledger)
+                    if kind=="rock" and prior.get("listing"):
+                        result["listing"]=prior["listing"]
                     if prior.get("channel"):
                         result["channel"]=prior["channel"]
                     answers[key]=dict(result,pkg=pkg)
@@ -788,11 +834,13 @@ def catalog(token, only="", background=False, request=None):
                 known=job.get("link",link)
                 title=""
                 stamp=""
+                details=None
                 if kind=="rock" and not monitor:
                     if prior and not prior.get("sha") and prior.get("link")==known:
                         title=prior.get("version","")
                         stamp=prior.get("date","")
-                    if only and retry and not title and "verification on" in issue:
+                        details=prior.get("listing")
+                    if only and retry and (not title or not details) and "verification on" in issue and remaining()>16:
                         # Old clients discarded the version. Recover from the
                         # lightweight listing only, with no repeat mirror visit.
                         try:
@@ -800,12 +848,15 @@ def catalog(token, only="", background=False, request=None):
                             if (entry["link"]==known and entry["packageListed"] and
                                     entry.get("revision")==job.get("routeRevision")):
                                 title=entry["version"]
+                                details=acquisition.describe(entry,job,remaining())
                                 stamp=""
                         except (OSError,ValueError,KeyError,sp.SubprocessError):
                             pass
                 answers[key] = dict(
                     put(row,src,label,known,title,"pending",stamp=stamp,issue=issue),pkg=pkg
                 )
+                if details:
+                    answers[key]["listing"]=details
                 continue
         now = int(time.time())
         def checkpoint():
@@ -1090,6 +1141,13 @@ def catalog(token, only="", background=False, request=None):
                 ),
             )
         finally:
+            if (kind=="rock" and item and key in answers and answers[key].get("link")==item["link"]
+                    and (not answers[key].get("sha") or sha==answers[key]["sha"] and job.get("listing")==item.get("revision"))):
+                # Attach only the exact checked release. A failed newer listing must
+                # never relabel a previously verified fallback APK.
+                info=acquisition.describe(item,job,remaining() if not monitor else 0)
+                if info:
+                    answers[key]["listing"]=info
             if kind == "telegram" and key in answers and not answers[key].get("channel"):
                 answers[key]["channel"] = (
                     channels.details(arg, item)

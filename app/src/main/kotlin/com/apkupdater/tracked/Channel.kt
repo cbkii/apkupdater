@@ -6,7 +6,7 @@ import java.util.Date
 
 data class Channel(
     val key:String="", val family:String="", val name:String="",val title:String="",val username:String="",
-    val post:String="",val published:Long=0,val original:String="",val originalPost:String="",
+    val pilotPkg:String="",val fallbackFor:String="", val post:String="",val published:Long=0,val original:String="",val originalPost:String="",
     val advertised:String="",val location:String="",val advertisedVersion:String?=null,val build:String?=null
 ){
     val display get()=if(username.isBlank() || name=="@$username")name else "$name · @$username"
@@ -83,9 +83,12 @@ fun Tracked.enrich(raw:JSONObject,snapshot:Snapshot?):Snapshot? {
     val entries=raw.optJSONArray("annotations")?:return snapshot
     val list=(0 until entries.length()).map{entries.getJSONObject(it)}
     val items=snapshot.items.map {o->
-        val e=list.singleOrNull{it.optString("sha")==o.revision && it.optString("pkg")==o.pkg && it.optString("link")==o.origin}
+        val e=list.singleOrNull{it.optString("sha")==o.revision && it.optString("pkg")==o.pkg && it.optString("link")==o.origin &&
+            (o.revision.isNotBlank() || o.version.isNotBlank() && o.version==it.optString("version"))}
             ?:return@map o
-        o.copy(channel=e.optJSONObject("channel")?.let{PolicyCodec.gson.fromJson(it.toString(),Channel::class.java)}?:o.channel,
+        o.copy(listing=if(o.publisher=="RockMods" && o.origin.startsWith("https://www.rockmods.net/apps/"))
+            e.optJSONObject("listing")?.let{PolicyCodec.gson.fromJson(it.toString(),ListingInfo::class.java)}?:o.listing else o.listing,
+            channel=e.optJSONObject("channel")?.let{PolicyCodec.gson.fromJson(it.toString(),Channel::class.java)}?:o.channel,
             facts=e.optJSONObject("facts")?.let{PolicyCodec.gson.fromJson(it.toString(),Facts::class.java)}?:o.facts)
     }
     if(items==snapshot.items)return snapshot
